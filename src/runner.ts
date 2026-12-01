@@ -18,13 +18,14 @@ import {
   closeSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { hostname } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { parseArgs } from "./args.ts";
 import { DEFAULT_TTL_MS } from "./core/index.ts";
@@ -43,6 +44,9 @@ export const DEFAULT_WORKTREES_DIR = "var/worktrees";
 /** One log per run, named by job id. */
 export const DEFAULT_LOG_DIR = "var/log";
 
+/** One home per run, named by job id. It is created empty and holds no keys. */
+export const DEFAULT_HOME_DIR = "var/homes";
+
 /** A run that has not finished by now is killed, process group and all. */
 export const DEFAULT_TIMEOUT_MS = 30 * 60_000;
 
@@ -52,12 +56,13 @@ export const DEFAULT_TIMEOUT_MS = 30 * 60_000;
  * `AGENT_CMD` is intentionally absent: the runner reads it to choose the child,
  * the child does not need to know it. Provider keys are supplied by the
  * deployment's allowlist, not by copying the whole environment.
+ *
+ * `HOME`, `USER` and `LOGNAME` are absent too: the real home holds `~/.ssh` and
+ * `~/.git-credentials`, and a run must not hold a credential for the remote.
+ * The child gets a home of the runner's making instead (see `agentEnvironment`).
  */
 export const AGENT_ENV_ALLOWLIST = [
   "PATH",
-  "HOME",
-  "USER",
-  "LOGNAME",
   "SHELL",
   "TERM",
   "LANG",
@@ -157,13 +162,28 @@ export interface RunnerDeps {
   jobs?: Store;
 }
 
+/** Variables that carry or point at a credential. The child never has them. */
+const CREDENTIAL_VARIABLES = [
+  "SSH_AUTH_SOCK",
+  "GIT_ASKPASS",
+  "SSH_ASKPASS",
+  "GIT_SSH_COMMAND",
+] as const;
+
 /**
  * Build the child's environment from the allowlist, then add the facts the
  * runner knows and the child needs. A variable not in either set is dropped.
+ *
+ * The credential rules are applied last, so `extra` cannot undo them: `HOME` is
+ * `home` (a directory the caller made, empty), git reads no global or system
+ * config, and the variables that name an agent socket or a password helper are
+ * absent. With no `home` the child gets a fresh empty directory under the
+ * system temporary directory.
  */
 export function agentEnvironment(
   source: NodeJS.ProcessEnv = process.env,
   extra: Record<string, string> = {},
+  home: string = mkdtempSync(join(tmpdir(), "loom-home-")),
 ): Record<string, string> {
   const env: Record<string, string> = {};
   for (const name of AGENT_ENV_ALLOWLIST) {
@@ -172,6 +192,11 @@ export function agentEnvironment(
   }
   env.PATH ??= "/usr/local/bin:/usr/bin:/bin";
   for (const [name, value] of Object.entries(extra)) env[name] = value;
+  env.HOME = home;
+  env.GIT_CONFIG_GLOBAL = "/dev/null";
+  env.GIT_CONFIG_SYSTEM = "/dev/null";
+  env.GIT_TERMINAL_PROMPT = "0";
+  for (const name of CREDENTIAL_VARIABLES) delete env[name];
   return env;
 }
 
@@ -527,6 +552,11 @@ export async function runJob(
       throw new RunnerError("AGENT_CMD is required");
     }
 
+    // Per run, and empty: a retried job does not inherit an earlier attempt's home.
+    const home = join(resolve(cwd, DEFAULT_HOME_DIR), id);
+    rmSync(home, { recursive: true, force: true });
+    mkdirSync(home, { recursive: true });
+
     const childEnv = agentEnvironment(env, {
       LOOM_JOB_ID: job.id,
       LOOM_JOB_FENCE: String(lease.fence),
@@ -537,7 +567,7 @@ export async function runJob(
       LOOM_LOG: logPath,
       CARGO_TARGET_DIR: join(worktreeRoot, `${job.id}.target`),
       CARGO_INCREMENTAL: "0",
-    });
+    }, home);
 
     if (options.jobs !== undefined && ttlMs > 0) {
       const every = Math.max(1, Math.floor(ttlMs / 3));

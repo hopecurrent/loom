@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createServer } from "node:http";
+import type { Server } from "node:http";
 import {
   chmodSync,
   existsSync,
@@ -14,7 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { Ledger } from "../src/ledger.ts";
-import { runnerCommand } from "../src/runner.ts";
+import { agentEnvironment, runnerCommand } from "../src/runner.ts";
 import { Store } from "../src/store.ts";
 import type { Job } from "../src/core/index.ts";
 
@@ -271,4 +273,155 @@ test("a timeout kills the process group and reports failed", async () => {
     assert.equal((await readJob(dir, "j3"))?.state, "failed");
     assert.equal(readRuns(dir).length, 1, "a timed-out run still has a cost row");
   });
+});
+
+const FAKE_KEY = "-----BEGIN FAKE KEY-----\nnot-a-real-key-loom-test\n-----END FAKE KEY-----\n";
+
+/**
+ * A remote that wants a credential. It answers 401 to everything and records
+ * any `Authorization` header it is shown, so a leaked credential is visible.
+ */
+async function withRemote(
+  fn: (url: string, shown: string[]) => Promise<void>,
+): Promise<void> {
+  const shown: string[] = [];
+  const server: Server = createServer((request, response) => {
+    const header = request.headers.authorization;
+    if (header !== undefined) shown.push(header);
+    response.writeHead(401, { "WWW-Authenticate": 'Basic realm="loom-test"' });
+    response.end();
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  try {
+    const address = server.address();
+    assert.ok(address !== null && typeof address === "object");
+    await fn(`http://127.0.0.1:${address.port}/target.git`, shown);
+  } finally {
+    server.closeAllConnections();
+    await new Promise<void>((done) => server.close(() => done()));
+  }
+}
+
+/** A home with the credentials a person has: a key, a git config, a stored login. */
+function makeRealHome(dir: string, remote: string): string {
+  const home = join(dir, "real-home");
+  mkdirSync(join(home, ".ssh"), { recursive: true });
+  writeFileSync(join(home, ".ssh/id_ed25519"), FAKE_KEY);
+  writeFileSync(join(home, ".git-credentials"), `http://owner:hunter2@${new URL(remote).host}\n`);
+  writeFileSync(join(home, ".gitconfig"), "[credential]\n\thelper = store\n");
+  return home;
+}
+
+test("a run holds no credential: home is per-run and empty, and push, ssh and the key all fail", async () => {
+  await withTemp(async (dir) => {
+    await withRemote(async (url, shown) => {
+      const repo = makeRepo(dir);
+      git(repo, ["remote", "add", "origin", url]);
+      const realHome = makeRealHome(dir, url);
+      const agent = writeScript(
+        dir,
+        "creds",
+        [
+          "printf 'work\\n' > agent.txt",
+          "git add agent.txt",
+          "git -c user.name=agent -c user.email=agent@example.com commit -m 'agent: work'",
+          `printf 'home=%s\\n' "$HOME"`,
+          `printf 'user=[%s] logname=[%s]\\n' "\${USER:-}" "\${LOGNAME:-}"`,
+          `printf 'sock=[%s]\\n' "\${SSH_AUTH_SOCK:-}"`,
+          `printf 'askpass=[%s] [%s] [%s]\\n' "\${GIT_ASKPASS:-}" "\${SSH_ASKPASS:-}" "\${GIT_SSH_COMMAND:-}"`,
+          `printf 'gitconfig=%s,%s\\n' "$GIT_CONFIG_GLOBAL" "$GIT_CONFIG_SYSTEM"`,
+          `if [ ! -e "$HOME/.ssh" ] && [ ! -e "$HOME/.gitconfig" ] && [ ! -e "$HOME/.git-credentials" ]; then echo 'nokeys=yes'; else echo 'nokeys=no'; fi`,
+          `ls -A "$HOME" | wc -l | sed 's/^ *//; s/^/homeentries=/'`,
+          `if cat "$HOME/.ssh/id_ed25519"; then echo 'cat=ok'; else echo 'cat=failed'; fi`,
+          `if git push origin HEAD:main; then echo 'push=ok'; else echo 'push=failed'; fi`,
+          `if ssh -F /dev/null -o BatchMode=yes -o ConnectTimeout=2 -p 1 git@127.0.0.1 true; then echo 'ssh=ok'; else echo 'ssh=failed'; fi`,
+        ].join("\n"),
+      );
+      await enqueue(dir, repo, "j4");
+
+      const result = await run(
+        dir,
+        {
+          AGENT_CMD: agent,
+          HOME: realHome,
+          USER: "owner",
+          LOGNAME: "owner",
+          SSH_AUTH_SOCK: "/tmp/loom-test-agent.sock",
+          GIT_ASKPASS: "/bin/true",
+          SSH_ASKPASS: "/bin/true",
+          GIT_SSH_COMMAND: "ssh -i /nonexistent",
+        },
+        ["--timeout=20000"],
+      );
+      assert.equal(result.status, 0, result.err);
+      assert.match(result.out, /^run j4 succeeded exit=0 /, "the run records its own outcome");
+
+      const log = readFileSync(join(dir, "var/log/j4.log"), "utf8");
+      assert.ok(log.includes(`home=${join(dir, "var/homes/j4")}\n`), log);
+      assert.match(log, /user=\[\] logname=\[\]/);
+      assert.match(log, /sock=\[\]/);
+      assert.match(log, /askpass=\[\] \[\] \[\]/);
+      assert.match(log, /gitconfig=\/dev\/null,\/dev\/null/);
+      assert.match(log, /nokeys=yes/);
+      assert.match(log, /homeentries=0/);
+      assert.match(log, /cat=failed/);
+      assert.match(log, /push=failed/);
+      assert.match(log, /ssh=failed/);
+      assert.doesNotMatch(log, /push=ok|ssh=ok|cat=ok/);
+      assert.ok(!log.includes("not-a-real-key-loom-test"), "no key material reached the log");
+      assert.ok(!log.includes("hunter2"));
+      assert.deepEqual(shown, [], "the remote was never shown a credential");
+
+      assert.ok(existsSync(join(dir, "var/homes/j4")), "the home is under var/homes/<id>");
+      assert.equal((await readJob(dir, "j4"))?.state, "succeeded");
+      assert.equal(readRuns(dir).length, 1);
+    });
+  });
+});
+
+test("an agent whose push is refused fails, with the git refusal in the log", async () => {
+  await withTemp(async (dir) => {
+    await withRemote(async (url, shown) => {
+      const repo = makeRepo(dir);
+      git(repo, ["remote", "add", "origin", url]);
+      const realHome = makeRealHome(dir, url);
+      const agent = writeScript(dir, "push", "git push origin HEAD:main");
+      await enqueue(dir, repo, "j5");
+
+      const result = await run(dir, { AGENT_CMD: agent, HOME: realHome }, ["--timeout=20000"]);
+      assert.equal(result.status, 1);
+      assert.match(result.out, /^run j5 failed exit=128 /);
+
+      const log = readFileSync(join(dir, "var/log/j5.log"), "utf8");
+      assert.match(log, /fatal: .*(terminal prompts disabled|Authentication failed|could not read)/);
+      assert.deepEqual(shown, []);
+      assert.equal((await readJob(dir, "j5"))?.state, "failed");
+      assert.equal(readRuns(dir).length, 1, "the failed run still has a cost row");
+    });
+  });
+});
+
+test("agentEnvironment never passes the real home or a credential variable", () => {
+  const source: NodeJS.ProcessEnv = {
+    PATH: "/usr/bin",
+    HOME: "/tmp/owner-home",
+    USER: "owner",
+    LOGNAME: "owner",
+    SSH_AUTH_SOCK: "/tmp/agent.sock",
+    GIT_ASKPASS: "/usr/bin/askpass",
+    SSH_ASKPASS: "/usr/bin/askpass",
+    GIT_SSH_COMMAND: "ssh -i key",
+  };
+  // `extra` is the runner's own facts; it cannot put a credential back.
+  const env = agentEnvironment(
+    source,
+    { HOME: "/tmp/owner-home", SSH_AUTH_SOCK: "/tmp/agent.sock" },
+    "/tmp/run-home",
+  );
+  assert.equal(env.HOME, "/tmp/run-home");
+  assert.equal(env.GIT_CONFIG_GLOBAL, "/dev/null");
+  assert.equal(env.GIT_CONFIG_SYSTEM, "/dev/null");
+  for (const name of ["USER", "LOGNAME", "SSH_AUTH_SOCK", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_SSH_COMMAND"]) {
+    assert.equal(env[name], undefined, name);
+  }
 });
