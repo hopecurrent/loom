@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Proprietary
 /**
  * The broker, from a terminal. A thin layer over the `Jobs` need: this file
  * parses arguments and prints one line; it never opens a database itself.

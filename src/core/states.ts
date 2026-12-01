@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Proprietary
 /**
  * The states a job moves through, and the records the rules in this directory
  * reason about. Pure data and pure predicates: nothing here reads a clock,

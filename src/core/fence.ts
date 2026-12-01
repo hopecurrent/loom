@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Proprietary
 /**
  * The fence: a monotonic integer that identifies one attempt, not a job.
  *

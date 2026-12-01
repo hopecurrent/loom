@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Proprietary
 /**
  * The session: N issues, a concurrency, a deadline, and one sentence at the end.
  *

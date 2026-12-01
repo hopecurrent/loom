@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Proprietary
 /**
  * The gate's own states and the one rule that makes a stale green harmless.
  *

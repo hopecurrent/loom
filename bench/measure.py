@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Proprietary
 """Measure what verifying one tree actually costs, decomposed.
 
 This is the number that decides whether a fleet is needed at all. Run it on

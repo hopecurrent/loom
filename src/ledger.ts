@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Proprietary
 /**
  * The ledger: one table for every dollar spent, written by the code that spends
  * it. The schema is this file; the money in it is integer micro-USD.

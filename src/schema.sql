@@ -1,4 +1,4 @@
--- SPDX-License-Identifier: Apache-2.0
+-- SPDX-License-Identifier: LicenseRef-Proprietary
 --
 -- The store's schema. Jobs, the one lease a job may hold, and the event log.
 -- One writer owns this file; every change of custody is one transaction.

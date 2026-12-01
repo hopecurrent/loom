@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Proprietary
 /**
  * The issue gate: the five things a task file must state before a session may
  * start. A parser and one result type; the command line only prints it.

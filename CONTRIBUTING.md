@@ -48,4 +48,4 @@ checks read from `main`, and pushes under a lock. Both paths enforce the same fo
 
 ## Licence
 
-Apache-2.0. By contributing you agree your work is licensed the same way.
+Proprietary. By contributing you grant the owners a licence to your work under the same terms.

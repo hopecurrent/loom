@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Proprietary
 import { VERSION } from "./version.ts";
 import { brokerCommand, USAGE } from "./cli.ts";
 import { costCommand } from "./cost.ts";

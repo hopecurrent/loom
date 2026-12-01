@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Proprietary
 /** Split a command line into a command and its flags. No IO, no globals. */
 export interface Parsed {
   command: string;

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Proprietary
 /**
  * The core, in one door: states, fence, expiry, selection, and the gate's next
  * step. Every rule takes `now`; nothing here reads a clock or does IO.

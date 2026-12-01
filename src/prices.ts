@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Proprietary
 /**
  * The rates, as data: integer micro-USD per unit, with a version and a source
  * date. Nothing here rounds, and nothing here guesses: a kind with no rate is

@@ -13,7 +13,7 @@ should not learn the caller's vocabulary.
 
 > **In development.** Version `0.0.x`. The broker, the store, the fence and the
 > ledger run; the runner, the land and the session are the next lanes
-> (`LANES.md`). Apache-2.0; see `LICENSE`.
+> (`LANES.md`). Proprietary; see `LICENSE`.
 
 ## Parts
 

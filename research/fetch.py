@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Proprietary
 """Fetch a page and keep its text, so a price has a date and a source.
 
 Stdlib only. HTML is reduced to readable text: script/style dropped, block

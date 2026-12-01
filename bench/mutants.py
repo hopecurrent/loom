@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# SPDX-License-Identifier: Apache-2.0
+# SPDX-License-Identifier: LicenseRef-Proprietary
 """Shard mutation testing across every core on one machine.
 
 `cargo mutants` is the one workload that scales linearly with workers: no model,

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: LicenseRef-Proprietary
 /**
  * Land: merge `main` into a branch, run the checks read from `main`, and push
  * only under a lock.

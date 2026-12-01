@@ -19,15 +19,49 @@ tool_dir="$(mktemp -d)"
 tool="$tool_dir/sanitize.py"
 trap 'rm -rf "$tool_dir"' EXIT
 if ! spec_show main:tools/sanitize.py >"$tool" 2>/dev/null; then
-  echo "pre-push: the spec is not beside this repo, or has no main; the sanitizer did not run" >&2
+  echo "pre-push: the spec is not at $spec, or has no main; the sanitizer did not run" >&2
   exit 1
 fi
+main="$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)"
+terms="$main/.sanitize"
 status=0
 while read -r local_ref local_sha _; do
   [ "$local_sha" = "0000000000000000000000000000000000000000" ] && continue
-  if ! python3 "$tool" --root . --tree --history "$local_sha"; then
-    echo "pre-push: $local_ref has material that must not be published" >&2
+
+  # Scan the tree and the whole history, then keep only findings on commits the
+  # remote does not already have. A finding on published history cannot be fixed
+  # by refusing the next push; a finding on a new commit can.
+  new="$(git rev-list "$local_sha" --not --remotes 2>/dev/null || true)"
+  report="$tool_dir/report.$$"
+  if [ -f "$terms" ]; then
+    python3 "$tool" --root . --tree --history "$local_sha" --terms "$terms" >"$report" 2>&1 || true
+  else
+    python3 "$tool" --root . --tree --history "$local_sha" >"$report" 2>&1 || true
+  fi
+
+  kept="$tool_dir/kept.$$"
+  while IFS= read -r line; do
+    case "$line" in
+      sanitize:*)
+        ;;
+      commit\ *)
+        sha=${line#commit }
+        sha=${sha%%:*}
+        if printf '%s\n' "$new" | grep -qxF -- "$sha"; then
+          printf '%s\n' "$line" >>"$kept"
+        fi
+        ;;
+      *)
+        printf '%s\n' "$line" >>"$kept"
+        ;;
+    esac
+  done <"$report"
+
+  if [ -s "$kept" ]; then
+    printf 'pre-push: %s has material that must not be published\n' "$local_ref" >&2
+    cat "$kept" >&2
     status=1
   fi
+  rm -f "$kept" "$report"
 done
 exit "$status"
