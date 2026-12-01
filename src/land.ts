@@ -72,7 +72,6 @@ export type Reason =
   | "lock-lost"
   | "missing-branch"
   | "nothing-to-land"
-  | "no-character"
   | "policy"
   | "conflict"
   | "no-checks"
@@ -125,8 +124,6 @@ export interface LandOptions {
   db?: string;
   /** Who holds the lock, for the person who finds it held. */
   holder?: string;
-  /** The character the merge commit is made under. */
-  character?: string;
   now: () => number;
   remote?: string;
   base?: string;
@@ -357,24 +354,6 @@ function tail(text: string, max = 2000): string {
   return text.length > max ? text.slice(text.length - max) : text;
 }
 
-/** The first commit under `head` and not under `base` with no `character:` trailer. */
-function commitWithoutCharacter(
-  cwd: string,
-  base: string,
-  head: string,
-): { sha: string; subject: string } | undefined {
-  const shas = gitOk(cwd, ["rev-list", "--no-merges", `${base}..${head}`])
-    .split("\n")
-    .filter((s) => s !== "");
-  for (const sha of shas) {
-    const value = gitOk(cwd, ["log", "-1", "--format=%(trailers:key=character,valueonly)", sha]);
-    if (value.trim() === "") {
-      return { sha, subject: gitOk(cwd, ["log", "-1", "--format=%s", sha]) };
-    }
-  }
-  return undefined;
-}
-
 /** Files the candidate changed since it left `main`, filtered to policy. */
 function policyTouched(cwd: string, base: string, head: string): string[] {
   const files = gitOk(cwd, ["diff", "--name-only", `${base}...${head}`])
@@ -403,7 +382,6 @@ export function land(options: LandOptions): LandResult {
   const branch = options.branch;
   const maxAttempts = options.maxAttempts ?? 3;
   const holder = options.holder ?? `lander-${process.pid}`;
-  const character = options.character ?? "loom";
   const lockId = gitOk(options.repo, ["remote", "get-url", remote]);
 
   const db = LandDb.open(options.db ?? DEFAULT_LAND_DB);
@@ -467,16 +445,6 @@ export function land(options: LandOptions): LandResult {
         });
       }
 
-      const missing = commitWithoutCharacter(options.repo, baseCommit, head);
-      if (missing !== undefined) {
-        return reject(
-          "no-character",
-          `commit ${missing.sha.slice(0, 12)} "${missing.subject}" has no character: trailer; ` +
-            `add the character that produced it, for example "character: ${character}"`,
-          { baseCommit },
-        );
-      }
-
       const touched = policyTouched(options.repo, baseCommit, head);
       if (touched.length > 0) {
         return reject(
@@ -518,7 +486,7 @@ export function land(options: LandOptions): LandResult {
         "--no-ff",
         "--no-edit",
         "-m",
-        `chore(land): merge ${base} into ${branch}\n\ncharacter: ${character}`,
+        `chore(land): merge ${base} into ${branch}`,
         baseCommit,
       ]);
       if (merged.status !== 0) {
@@ -615,7 +583,7 @@ export function land(options: LandOptions): LandResult {
  * ------------------------------------------------------------------ */
 
 export const LAND_USAGE =
-  "usage: loom land BRANCH [--repo=PATH] [--remote=origin] [--base=main] [--character=NAME] [--db=PATH]";
+  "usage: loom land BRANCH [--repo=PATH] [--remote=origin] [--base=main] [--db=PATH]";
 
 export interface LandDeps {
   now: () => number;
@@ -648,7 +616,6 @@ export function landCommand(argv: readonly string[], deps: LandDeps): number {
       now: deps.now,
       ...(flags.remote === undefined ? {} : { remote: flags.remote }),
       ...(flags.base === undefined ? {} : { base: flags.base }),
-      ...(flags.character === undefined ? {} : { character: flags.character }),
       ...(flags.db === undefined ? {} : { db: flags.db }),
     });
     if (result.landed) {

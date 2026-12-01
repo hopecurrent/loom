@@ -26,8 +26,6 @@ function git(cwd: string, ...args: string[]): string {
   return ran.stdout.trim();
 }
 
-const TRAILER = "\n\ncharacter: flax";
-
 /** `a.txt` and `b.txt` may each exist; both together is the failure. */
 const CHECKS = "# the repository's own checks\ntest ! -e a.txt || test ! -e b.txt\n";
 
@@ -56,7 +54,7 @@ function withFixture(fn: (f: Fixture) => void, checks: string = CHECKS): void {
   git(seed, "checkout", "--quiet", "-b", "main");
   const clock = { now: 1_000 };
 
-  const commit = (clone: string, files: Record<string, string>, message = `feat(app): change${TRAILER}`) => {
+  const commit = (clone: string, files: Record<string, string>, message = `feat(app): change`) => {
     for (const [path, body] of Object.entries(files)) {
       mkdirSync(dirname(join(clone, path)), { recursive: true });
       writeFileSync(join(clone, path), body);
@@ -66,7 +64,7 @@ function withFixture(fn: (f: Fixture) => void, checks: string = CHECKS): void {
     return git(clone, "rev-parse", "HEAD");
   };
 
-  commit(seed, { ".loom/checks": checks, "README.md": "app\n" }, `chore(app): start${TRAILER}`);
+  commit(seed, { ".loom/checks": checks, "README.md": "app\n" }, `chore(app): start`);
   git(seed, "push", "--quiet", "origin", "main");
 
   const lander = join(dir, "lander");
@@ -96,7 +94,6 @@ function withFixture(fn: (f: Fixture) => void, checks: string = CHECKS): void {
       branch,
       db: join(dir, "land.db"),
       holder: "test-lander",
-      character: "flax",
       now: () => clock.now,
       ...extra,
     }),
@@ -151,7 +148,7 @@ test("a branch that is behind main lands as a merge commit with main as a parent
     assert.equal(parents.length, 3);
     assert.ok(parents.includes(before), "main's old head is a parent: a fast-forward of main");
     assert.equal(git(f.origin, "show", "main:docs.md"), "docs");
-    assert.match(git(f.origin, "log", "-1", "--format=%B", "main"), /character: flax/);
+    assert.match(git(f.origin, "log", "-1", "--format=%B", "main"), /chore\(land\): merge main into job\/a/);
   });
 });
 
@@ -325,16 +322,13 @@ test("a main that keeps moving is refused after the attempts, never force-pushed
   });
 });
 
-test("a commit with no character trailer is refused, and the error names the character", () => {
+test("a commit with no character trailer lands", () => {
   withFixture((f) => {
     f.branch("job/a", { "a.txt": "a\n" }, "feat(app): no trailer here");
     const before = f.mainHead();
-    const result = refused(land(f.opts("job/a", { character: "flax" })));
-    assert.equal(result.reason, "no-character");
-    assert.match(result.detail, /character:/);
-    assert.match(result.detail, /flax/);
-    assert.match(result.detail, /no trailer here/);
-    assert.equal(f.mainHead(), before);
+    const result = landed(land(f.opts("job/a")));
+    assert.equal(result.landedCommit, f.mainHead());
+    assert.notEqual(f.mainHead(), before);
   });
 });
 
@@ -442,7 +436,7 @@ test("loom land: exit codes and one line each", () => {
     const out: string[] = [];
     const err: string[] = [];
     const deps = { now: () => f.clock.now, out: (l: string) => out.push(l), err: (l: string) => err.push(l) };
-    const base = [`--repo=${f.lander}`, `--db=${f.db}`, "--character=flax"];
+    const base = [`--repo=${f.lander}`, `--db=${f.db}`];
 
     assert.equal(landCommand([], deps), 2);
     assert.equal(landCommand(["job/a", "job/b"], deps), 2);

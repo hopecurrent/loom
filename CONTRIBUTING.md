@@ -30,8 +30,7 @@ That is a comment on the PR, not a second gate. Do not add a second way to check
   (`loom issue check`, which lands with 0008) refuses one that is missing any of them.
 - One task, one branch, one land. Do not fix two things in one commit.
 - Commit messages: `<type>(<scope>): <what>` with `why:`, `checks:`,
-  `not-verified:` and `character:` (the character the bot was running under).
-  `not-verified` is what people read; `character` says whose judgement it was.
+  and `not-verified:`. `not-verified` is what people read.
 
 ## What will be refused
 

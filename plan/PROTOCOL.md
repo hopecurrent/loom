@@ -32,7 +32,7 @@ Not ceremony. Each mechanism closes a failure that has a name:
 | `main` moves while you are testing | the queue re-merges and retests; the tree that lands is the tree that was tested |
 | two landers at once | the queue serialises; a branch push invalidates its queue entry |
 | a dead or late agent overwrites a newer attempt | the branch head is what the queue saw; a changed head is retested |
-| nobody can say who did what | the PR is the record; `character:` is the judgement; the ledger is the cost |
+| nobody can say who did what | the PR is the record and the ledger is the cost |
 | someone has to click merge at 23:00 | opening the pull request arms auto-merge; ordering without a human |
 
 **The merge queue is off for now.** It stalled twice (a green merge group and an
@@ -72,7 +72,6 @@ group. `loom pr` refuses when:
 - the tested tree differs from the tree at push time (retests, does not push);
 - the diff touches `.loom/checks`, `.github/workflows/` or the test configuration
   (policy, not code);
-- the branch has no `character:` trailer in its commits.
 
 On a repository with no forge, the same checks run in `loom land`, which also
 takes the lock; the protocol is otherwise identical.
@@ -96,18 +95,11 @@ passed on its own branch. The rule:
 why: <the reason, one or two lines>
 checks: <the check commands that ran>
 not-verified: <what the checks do not cover>
-character: <the character the bot was running under>
 issue: plan/issues/<file>
 ```
 
 The `not-verified` line is the one a human actually reads. "None" is a claim;
 say what you did not test.
-
-The `character` line is not decoration. The commit is authored by the machine
-identity (`loom <loom@users.noreply.github.com>`), and the character says which
-voice and which judgement produced it: `flax` for this repository, `auditor` for
-`principal`, and so on. A commit without it is refused by `loom land` once 0007
-exists, and by review before that.
 
 ## The task format
 

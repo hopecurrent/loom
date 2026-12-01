@@ -28,6 +28,7 @@ A lane opens, starts and closes with a commit that changes its row
 | docs-workflow | The broker and canonizer model, and the proof bar | session | done | — | main | design/exchange.md |
 | gate-hardening | the issue gate refuses the bypasses three review passes found | session | done | — | main | `plan/issues/0008-issue-gate.md` |
 | bar | the checks are the bar, and the tree meets it with no accepted faults | session | done | — | main | `plan/PROTOCOL.md` |
+| no-character | the lander stops requiring a character trailer | session | done | — | main | `plan/issues/0007-land.md` |
 
 ## How to read it
 
