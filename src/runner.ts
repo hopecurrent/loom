@@ -7,6 +7,12 @@
  * environment, captures stdout and stderr in `var/log/<id>.log`, and reports the
  * exit code as the outcome. A timeout kills the child's whole process group.
  *
+ * This file also holds the local adapter: it decides how to run the agent, so it
+ * is the only place that knows what the child's command line, environment, log
+ * and usage report look like. The use case above it receives an `AgentResult`
+ * and records what it says. Loom never learns what the harness is
+ * (`design/needs.md`).
+ *
  * The runner records; it does not judge. A zero exit is `succeeded` because the
  * agent said so, not because the work is good. The gate decides that later.
  */
@@ -46,6 +52,14 @@ export const DEFAULT_LOG_DIR = "var/log";
 
 /** One home per run, named by job id. It is created empty and holds no keys. */
 export const DEFAULT_HOME_DIR = "var/homes";
+
+/**
+ * Where the local adapter keeps the report it asks the child for: beside the
+ * logs, named by job id. This convention belongs to this adapter. Another
+ * adapter supplies `AgentResult.usage` its own way, and nothing above the
+ * adapter knows a file exists.
+ */
+export const DEFAULT_USAGE_DIR = "var/usage";
 
 /** A run that has not finished by now is killed, process group and all. */
 export const DEFAULT_TIMEOUT_MS = 30 * 60_000;
@@ -89,6 +103,10 @@ export interface AgentResult {
   signal: NodeJS.Signals | null;
   timedOut: boolean;
   elapsedMs: number;
+  /** What the agent reported it used, when it reported. The adapter reads it. */
+  usage?: Usage;
+  /** Whatever the adapter could not use, for the log. */
+  usageNotes?: string[];
 }
 
 export interface PreparedWorktree {
@@ -212,6 +230,91 @@ export function timeoutFromEnvironment(env: NodeJS.ProcessEnv = process.env): nu
     throw new RunnerError(`LOOM_RUN_TIMEOUT_MS is out of range: "${raw}"`);
   }
   return ms;
+}
+
+/** What a child reported: the model it named and the sum of its four counts. */
+export interface Usage {
+  model: string | null;
+  tokensIn: number;
+  tokensOut: number;
+  tokensCached: number;
+  tokensCacheWrite: number;
+}
+
+function count(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : undefined;
+}
+
+/**
+ * Sum a usage file: one JSON object per line, `{"model", "input", "output",
+ * "cacheRead", "cacheWrite"}`. `undefined` when the file is absent or holds no
+ * usable line. The model is the first one named. A line that is not usable is
+ * skipped and reported in `notes`; nothing is estimated in its place.
+ */
+export function readUsage(path: string): { usage: Usage | undefined; notes: string[] } {
+  const notes: string[] = [];
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch {
+    return { usage: undefined, notes };
+  }
+  const usage: Usage = {
+    model: null,
+    tokensIn: 0,
+    tokensOut: 0,
+    tokensCached: 0,
+    tokensCacheWrite: 0,
+  };
+  let lines = 0;
+  let number = 0;
+  for (const raw of text.split("\n")) {
+    number += 1;
+    const line = raw.trim();
+    if (line === "") continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      notes.push(`loom: usage: line ${number} is not JSON; skipped`);
+      continue;
+    }
+    const entry = (typeof parsed === "object" && parsed !== null ? parsed : {}) as Record<
+      string,
+      unknown
+    >;
+    const input = count(entry.input);
+    const output = count(entry.output);
+    const cacheRead = count(entry.cacheRead);
+    const cacheWrite = count(entry.cacheWrite);
+    if (
+      input === undefined ||
+      output === undefined ||
+      cacheRead === undefined ||
+      cacheWrite === undefined ||
+      (typeof entry.model !== "string" && entry.model !== undefined)
+    ) {
+      notes.push(`loom: usage: line ${number} lacks whole-number counts; skipped`);
+      continue;
+    }
+    const model = typeof entry.model === "string" && entry.model.trim() !== ""
+      ? entry.model.trim()
+      : null;
+    if (model !== null) {
+      if (usage.model === null) usage.model = model;
+      else if (usage.model !== model) {
+        notes.push(`loom: usage: line ${number} names ${model}; the row names ${usage.model}`);
+      }
+    }
+    usage.tokensIn += input;
+    usage.tokensOut += output;
+    usage.tokensCached += cacheRead;
+    usage.tokensCacheWrite += cacheWrite;
+    lines += 1;
+  }
+  return { usage: lines === 0 ? undefined : usage, notes };
 }
 
 function appendLog(path: string, line: string): void {
@@ -343,6 +446,16 @@ export function runAgent(options: AgentOptions): Promise<AgentResult> {
   const now = options.now ?? Date.now;
   const started = now();
   const logFd = openSync(options.logPath, "a");
+  // The local adapter's own bookkeeping: a fresh, empty report each attempt, so
+  // a retry never inherits an earlier attempt's numbers.
+  const usagePath = join(dirname(dirname(options.logPath)), DEFAULT_USAGE_DIR, `${basename(options.logPath, ".log")}.jsonl`);
+  rmSync(usagePath, { force: true });
+  mkdirSync(dirname(usagePath), { recursive: true });
+  writeFileSync(usagePath, "");
+  const readReport = (): Pick<AgentResult, "usage" | "usageNotes"> => {
+    const reported = readUsage(usagePath);
+    return { usage: reported.usage, usageNotes: reported.notes };
+  };
   // AGENT_CMD is trusted configuration; the three arguments are the runner's
   // and are quoted, so a job id or path cannot become shell syntax.
   const commandLine = [
@@ -357,7 +470,7 @@ export function runAgent(options: AgentOptions): Promise<AgentResult> {
     try {
       child = spawn(commandLine, [], {
         cwd: options.worktree,
-        env: options.env,
+        env: { ...options.env, LOOM_USAGE_FILE: usagePath },
         detached: true,
         shell: true,
         stdio: ["ignore", logFd, logFd],
@@ -365,7 +478,13 @@ export function runAgent(options: AgentOptions): Promise<AgentResult> {
     } catch (error) {
       closeSync(logFd);
       appendLog(options.logPath, `loom: could not spawn AGENT_CMD: ${String(error)}`);
-      settle({ exitCode: null, signal: null, timedOut: false, elapsedMs: now() - started });
+      settle({
+        exitCode: null,
+        signal: null,
+        timedOut: false,
+        elapsedMs: now() - started,
+        ...readReport(),
+      });
       return;
     }
 
@@ -378,7 +497,13 @@ export function runAgent(options: AgentOptions): Promise<AgentResult> {
       done = true;
       if (timer !== undefined) clearTimeout(timer);
       closeSync(logFd);
-      settle({ exitCode: code, signal, timedOut, elapsedMs: now() - started });
+      settle({
+        exitCode: code,
+        signal,
+        timedOut,
+        elapsedMs: now() - started,
+        ...readReport(),
+      });
     };
 
     child.once("error", (error) => {
@@ -615,6 +740,11 @@ export async function runJob(
     }
   }
 
+  // What the adapter reports, read once, before the row: the row is written once.
+  for (const note of agent.usageNotes ?? []) appendLog(logPath, note);
+  if (agent.usage === undefined) appendLog(logPath, "loom: usage: the run reported none");
+  const usage = agent.usage;
+
   let ledgerRunId: string | null = null;
   let ledgerError: string | null = null;
   const project = projectFor(job, options.project, env);
@@ -636,11 +766,11 @@ export async function runJob(
           vcpuMilli: 0,
           mib: 0,
           diskMb: 0,
-          model: null,
-          tokensIn: 0,
-          tokensOut: 0,
-          tokensCached: 0,
-          tokensCacheWrite: 0,
+          model: usage?.model ?? null,
+          tokensIn: usage?.tokensIn ?? 0,
+          tokensOut: usage?.tokensOut ?? 0,
+          tokensCached: usage?.tokensCached ?? 0,
+          tokensCacheWrite: usage?.tokensCacheWrite ?? 0,
         },
       });
       ledgerRunId = record.runId;
