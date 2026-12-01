@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -22,7 +22,9 @@ import {
 import type { Failure, FixDeps } from "../src/fix.ts";
 import { land } from "../src/land.ts";
 import type { LandResult } from "../src/land.ts";
+import { healLand, healRun, issueOf, runnerCommand } from "../src/runner.ts";
 import type { RunOutcome } from "../src/runner.ts";
+import { startSession } from "../src/session.ts";
 import { Store } from "../src/store.ts";
 import type { Job } from "../src/core/index.ts";
 
@@ -370,5 +372,234 @@ test("the guard falls back to the whole diff when the failed head is not an ance
       head: (git(f.lander, "fetch", "--quiet"), git(f.lander, "rev-parse", "origin/job/0099")),
     });
     assert.deepEqual(files, ["tsconfig.json"]);
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * the call sites: a failed run, a stale fence, a red land
+ * ------------------------------------------------------------------ */
+
+const BRIEF_FOR_RUN = `# 0099. Thing
+
+## Definition of done
+
+- [ ] the thing works
+
+## Verification
+
+./checks
+
+## Non-goals
+
+- nothing
+
+## Surface delta
+
+none
+
+## Size
+
+S
+`;
+
+/** A repository with `main`, a failing agent and a succeeding one, in a temp directory. */
+async function withRun(fn: (dir: string, repo: string, agent: string) => Promise<void>): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), "loom-fix-wire-"));
+  try {
+    const repo = join(dir, "repo");
+    mkdirSync(repo, { recursive: true });
+    git(repo, "init", "--quiet", "-b", "main");
+    writeFileSync(join(repo, "README.md"), "base\n");
+    git(repo, "add", "README.md");
+    git(repo, "commit", "--quiet", "-m", "base");
+    mkdirSync(join(dir, "plan/issues"), { recursive: true });
+    writeFileSync(join(dir, "plan/issues/0099-thing.md"), BRIEF_FOR_RUN);
+    writeFileSync(join(dir, "plan/issues/0098-fine.md"), BRIEF_FOR_RUN);
+    // Fails with a message unless the task is the one named 0098.
+    const agent = join(dir, "agent.sh");
+    writeFileSync(agent, '#!/bin/sh\ncase "$2" in *0098-fine*) exit 0;; esac\necho "the agent could not do it"\nexit 3\n');
+    chmodSync(agent, 0o755);
+    await fn(dir, repo, agent);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function enqueueRun(dir: string, repo: string, id: string, issue: string, createdAt: number): Promise<void> {
+  const store = Store.open(join(dir, "var/loom.db"));
+  try {
+    await store.enqueue({
+      id, source: "test", repo, base: "main", task: join(dir, "plan/issues", `${issue}.md`),
+      agent: "fake", createdAt,
+    });
+  } finally {
+    store.close();
+  }
+}
+
+async function runOnce(dir: string, agent: string): Promise<{ status: number; out: string }> {
+  const out: string[] = [];
+  const status = await runnerCommand(["--worker=w1", "--timeout=10000"], {
+    cwd: dir,
+    env: { ...process.env, AGENT_CMD: agent },
+    out: (line) => out.push(line),
+    err: () => undefined,
+  });
+  return { status, out: out.join("\n") };
+}
+
+async function fixJobs(dir: string): Promise<string[]> {
+  const store = Store.open(join(dir, "var/loom.db"));
+  try {
+    return (await store.jobs()).map((j) => j.id).filter((id) => id.startsWith("fix-"));
+  } finally {
+    store.close();
+  }
+}
+
+function fixFiles(dir: string): string[] {
+  const where = join(dir, "var/fix");
+  return existsSync(where) ? readdirSync(where) : [];
+}
+
+test("a failed run on a job that names an issue queues one fix task; a second failure at that head and a success add none", async () => {
+  await withRun(async (dir, repo, agent) => {
+    await enqueueRun(dir, repo, "j1", "0099-thing", 1_000);
+    const head = git(repo, "rev-parse", "main");
+    const id = fixJobId("0099-thing", head);
+
+    const first = await runOnce(dir, agent);
+    assert.equal(first.status, 1);
+    assert.deepEqual(await fixJobs(dir), [id]);
+    assert.deepEqual(fixFiles(dir), [`${id}.md`]);
+    assert.match(first.out, new RegExp(`fix ${id} queued \\(attempt 1\\)`));
+    const text = readFileSync(join(dir, "var/fix", `${id}.md`), "utf8");
+    assert.ok(text.includes("the agent could not do it"), "the run's log is in the task");
+    assert.ok(text.includes("the thing works"), "the issue's definition of done is in the task");
+
+    // The fix job runs next (priority 100), fails at the same head, and is the same task.
+    const second = await runOnce(dir, agent);
+    assert.equal(second.status, 1);
+    assert.match(second.out, /already queued/);
+    assert.deepEqual(await fixJobs(dir), [id]);
+    assert.deepEqual(fixFiles(dir), [`${id}.md`]);
+
+    // A run that succeeds enqueues nothing.
+    await enqueueRun(dir, repo, "j3", "0098-fine", 2_000);
+    const third = await runOnce(dir, agent);
+    assert.equal(third.status, 0, third.out);
+    assert.deepEqual(await fixJobs(dir), [id]);
+    assert.deepEqual(fixFiles(dir), [`${id}.md`]);
+  });
+});
+
+test("a job that names no issue enqueues no fix, and a fix job names the issue in its source", () => {
+  const job = (extra: Partial<Job>): Job => ({
+    id: "x", source: "s", repo: "app", base: "b", task: "/t/TASK.md", agent: "a", priority: 0,
+    attempts: 1, maxAttempts: 2, fence: 1, state: "failed", createdAt: 0, updatedAt: 0, ...extra,
+  });
+  assert.equal(issueOf(job({})), undefined);
+  assert.equal(issueOf(job({ task: "/p/plan/issues/0017-wire-the-fix-loop.md" })), "0017-wire-the-fix-loop");
+  assert.equal(issueOf(job({ source: "fix:0017-x", task: "/p/var/fix/fix-0017-x-abc.md" })), "0017-x");
+});
+
+test("a result the store refused (a stale fence) enqueues no fix", async () => {
+  await withRun(async (dir, repo) => {
+    await enqueueRun(dir, repo, "j1", "0099-thing", 1_000);
+    const store = Store.open(join(dir, "var/loom.db"));
+    try {
+      const job = (await store.job("j1")) as Job;
+      const logPath = join(dir, "run.log");
+      writeFileSync(logPath, "boom\n");
+      const outcome = {
+        jobId: "j1", outcome: "failed", worktree: join(dir, "none"), branch: "job/j1", logPath,
+      } as RunOutcome;
+      const context = { cwd: dir, env: { AGENT_CMD: "agent" }, jobs: store, now: () => 9_000 };
+      assert.equal(await healRun({ ...outcome, finished: false }, job, context), undefined);
+      assert.equal(await healRun({ ...outcome, finished: null }, job, context), undefined);
+      assert.equal((await store.jobs()).length, 1);
+      assert.deepEqual(fixFiles(dir), []);
+      // The same outcome with the fence held does enqueue.
+      const healed = await healRun({ ...outcome, finished: true }, job, context);
+      assert.equal(healed?.kind, "enqueued");
+    } finally {
+      store.close();
+    }
+  });
+});
+
+test("a red land (checks-failed or policy) queues one fix task on the failed head; other refusals do not", async () => {
+  await withRun(async (dir, repo) => {
+    await enqueueRun(dir, repo, "j1", "0099-thing", 1_000);
+    const store = Store.open(join(dir, "var/loom.db"));
+    try {
+      const job = (await store.job("j1")) as Job;
+      const worktree = join(dir, "var/worktrees/j1");
+      git(repo, "worktree", "add", "-B", "job/j1", worktree, "main");
+      writeFileSync(join(worktree, "x.txt"), "x\n");
+      git(worktree, "add", "x.txt");
+      git(worktree, "commit", "--quiet", "-m", "work");
+      const head = git(worktree, "rev-parse", "HEAD");
+      const context = { cwd: dir, env: {}, jobs: store, now: () => 9_000 };
+      const refused = (reason: string): LandResult =>
+        ({ landed: false, branch: "job/j1", reason, detail: "no", failedCheck: "./checks", output: "red\n" }) as LandResult;
+
+      for (const reason of ["moved", "locked", "no-checks"]) {
+        assert.equal(await healLand(refused(reason), job, worktree, context), undefined, reason);
+      }
+      assert.deepEqual(fixFiles(dir), []);
+
+      const made = await healLand(refused("checks-failed"), job, worktree, context);
+      assert.equal(made?.kind, "enqueued");
+      const again = await healLand(refused("policy"), job, worktree, context);
+      assert.equal(again?.kind, "duplicate", "the same head is the same task");
+      assert.deepEqual(await fixJobs(dir), [fixJobId("0099-thing", head)]);
+      assert.deepEqual(fixFiles(dir), [`${fixJobId("0099-thing", head)}.md`]);
+      assert.equal((await store.job(fixJobId("0099-thing", head)))?.base, head);
+    } finally {
+      store.close();
+    }
+  });
+});
+
+test("a session heals a failed run, and a red land, without a person", async () => {
+  await withRun(async (dir, repo) => {
+    const clock = { at: Date.UTC(2026, 10, 29, 10, 0, 0) };
+    const lines: string[] = [];
+    await startSession(
+      { issues: ["0099-thing", "0098-fine"], concurrency: 1, repo, id: "s1" },
+      {
+        cwd: dir,
+        env: { PATH: process.env.PATH },
+        now: () => (clock.at += 10),
+        out: (line) => lines.push(line),
+        run: async (job, lease, options) => {
+          const result = job.id.endsWith("0099-thing") ? "failed" : "succeeded";
+          await options.jobs?.finish(job.id, lease.fence, result, clock.at);
+          return {
+            jobId: job.id, outcome: result, exitCode: result === "failed" ? 3 : 0, signal: null,
+            timedOut: false, elapsedMs: 10, worktree: join(dir, "none"), branch: `job/${job.id}`,
+            logPath: join(dir, "none.log"), ledgerRunId: null, ledgerError: null, finished: true,
+            error: null, startedAt: clock.at, endedAt: clock.at,
+          };
+        },
+        land: () =>
+          Promise.resolve({
+            landed: false,
+            reason: "checks-failed",
+            result: { landed: false, branch: "job/s1-0098-fine", reason: "checks-failed", detail: "red", output: "red\n" },
+          }),
+      },
+    );
+    const queued = lines.filter((l) => l.startsWith("fix "));
+    assert.equal(queued.length, 2, lines.join("\n"));
+    const store = Store.open(join(dir, "var/loom.db"));
+    try {
+      const jobs = (await store.jobs()).map((j) => j.source);
+      assert.deepEqual(jobs.filter((s) => s.startsWith("fix:")).sort(), ["fix:0098-fine", "fix:0099-thing"]);
+    } finally {
+      store.close();
+    }
+    assert.equal(fixFiles(dir).length, 2);
   });
 });

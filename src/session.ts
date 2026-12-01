@@ -25,7 +25,8 @@ import { DEFAULT_TTL_MS } from "./core/index.ts";
 import type { Job, Lease } from "./core/index.ts";
 import { checkIssueFile } from "./issue.ts";
 import { DEFAULT_DB as LEDGER_DB, Ledger } from "./ledger.ts";
-import { resolveRepo, runJob, timeoutFromEnvironment } from "./runner.ts";
+import type { LandResult } from "./land.ts";
+import { describeFix, healLand, healRun, resolveRepo, runJob, timeoutFromEnvironment } from "./runner.ts";
 import type { RunOptions, RunOutcome } from "./runner.ts";
 import { DEFAULT_DB as STORE_DB, Store } from "./store.ts";
 
@@ -528,6 +529,12 @@ export interface LandOutcome {
   landed: boolean;
   /** Why not, when `landed` is false. */
   reason?: string;
+  /**
+   * What `land` returned, when the lander has it. A `checks-failed` or `policy`
+   * refusal with a result carries the failing command and its output into the
+   * fix task; without one the task has only the reason.
+   */
+  result?: LandResult;
 }
 
 export interface SessionDeps {
@@ -812,6 +819,16 @@ export async function startSession(options: StartOptions, deps: SessionDeps = {}
         return;
       }
       out(`run ${job.id} ${result.outcome} exit=${result.exitCode ?? "-"} ms=${result.elapsedMs}`);
+      const heals = { cwd, env, jobs: store, now };
+      const healed = (fix: Awaited<ReturnType<typeof healRun>>): void => {
+        if (fix !== undefined) out(describeFix(job, fix));
+      };
+      const healFailed = (error: unknown): void => {
+        err(`loom session: fix: ${error instanceof Error ? error.message : String(error)}`);
+      };
+      // A failed run heals here, so a batch does not wait for a person; a
+      // stale fence or a success enqueues nothing (see `healRun`).
+      await healRun(result, job, heals).then(healed, healFailed);
       if (mine === undefined) return;
 
       let outcome: Outcome;
@@ -835,6 +852,19 @@ export async function startSession(options: StartOptions, deps: SessionDeps = {}
         landChain = landed.catch(() => undefined);
         try {
           const verdict = await landed;
+          const refused: LandResult | undefined =
+            verdict.result ??
+            (verdict.reason === undefined
+              ? undefined
+              : {
+                  landed: false,
+                  branch: result.branch,
+                  reason: verdict.reason as Extract<LandResult, { landed: false }>["reason"],
+                  detail: verdict.reason,
+                });
+          if (!verdict.landed && refused !== undefined) {
+            await healLand(refused, job, result.worktree, heals).then(healed, healFailed);
+          }
           outcome = verdict.landed ? "landed" : "decision";
           detail = verdict.landed ? "" : `not landed: ${verdict.reason ?? "refused"}`;
         } catch (error) {
