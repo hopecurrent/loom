@@ -211,6 +211,77 @@ test("a successful run leaves one worktree, one log, one branch and a ledger row
   });
 });
 
+const USAGE_LINES = [
+  { model: "claude-haiku-5.5", input: 1000, output: 200, cacheRead: 3000, cacheWrite: 40 },
+  { model: "claude-haiku-5.5", input: 500, output: 100, cacheRead: 7000, cacheWrite: 60 },
+];
+
+test("a child's usage file becomes the one row's counts and model, priced by the rates table", async () => {
+  await withTemp(async (dir) => {
+    const repo = makeRepo(dir);
+    const agent = writeScript(
+      dir,
+      "usage",
+      [
+        `test -s "$LOOM_USAGE_FILE" && exit 9`,
+        ...USAGE_LINES.map((line) => `printf '%s\\n' '${JSON.stringify(line)}' >> "$LOOM_USAGE_FILE"`),
+        "printf 'x\\n' > a.txt",
+        "git add a.txt",
+        "git -c user.name=a -c user.email=a@example.com commit -m work",
+      ].join("\n"),
+    );
+    await enqueue(dir, repo, "u1");
+
+    const result = await run(dir, { AGENT_CMD: agent }, ["--timeout=5000"]);
+    assert.equal(result.status, 0, result.err);
+
+    const runs = readRuns(dir);
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0]?.runId, "u1#1");
+    const m = runs[0]?.measured;
+    assert.equal(m?.model, "claude-haiku-5.5");
+    assert.equal(m?.tokensIn, 1500);
+    assert.equal(m?.tokensOut, 300);
+    assert.equal(m?.tokensCached, 10_000);
+    assert.equal(m?.tokensCacheWrite, 100);
+    // 1500 in × 0.1 + 300 out × 0.5 + 10000 cached × 0.01 + 100 write × 0.125 = 412.5 micro-USD
+    // of tokens at the shipped rates; compute adds nothing because the row names no shape.
+    assert.equal(runs[0]?.microUsd, 413);
+    assert.doesNotMatch(readFileSync(join(dir, "var/log/u1.log"), "utf8"), /usage: the child reported none/);
+  });
+});
+
+test("a child that reports no usage still gets its row, and the log says why it is zero", async () => {
+  await withTemp(async (dir) => {
+    const repo = makeRepo(dir);
+    const agent = writeScript(
+      dir,
+      "quiet",
+      [
+        "printf 'x\\n' > a.txt",
+        "git add a.txt",
+        "git -c user.name=a -c user.email=a@example.com commit -m work",
+      ].join("\n"),
+    );
+    await enqueue(dir, repo, "u2");
+
+    const result = await run(dir, { AGENT_CMD: agent }, ["--timeout=5000"]);
+    assert.equal(result.status, 0, result.err);
+    const runs = readRuns(dir);
+    assert.equal(runs.length, 1);
+    const m = runs[0]?.measured;
+    assert.equal(m?.model, null);
+    assert.equal(m?.tokensIn, 0);
+    assert.equal(m?.tokensOut, 0);
+    assert.equal(m?.tokensCached, 0);
+    assert.equal(m?.tokensCacheWrite, 0);
+    assert.match(
+      readFileSync(join(dir, "var/log/u2.log"), "utf8"),
+      /^loom: usage: the child reported none$/m,
+    );
+  });
+});
+
 test("a non-zero exit is the outcome: failed, with the log and the branch left behind", async () => {
   await withTemp(async (dir) => {
     const repo = makeRepo(dir);
