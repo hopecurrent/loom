@@ -5,6 +5,8 @@ blocked-by: [0006, 0007]
 touches: [plan/measurements.md]
 brief: plan/issues/0011-measure.md
 ---
+`0001-2026-12-01-price-is-paused.md` pauses the cost clauses until `0011` closes.
+
 # Task: Measure the real repository
 
 Epic: `plan/goal.md`. Run a real task on the real repository, land it, and write down what it cost and how long it took. This is the sanity check before any more building.

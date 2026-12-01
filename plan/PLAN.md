@@ -86,6 +86,7 @@ tree first.
 | merge queue / speculation | if the queue ever exceeds a slot | the lock is enough for one owner |
 | hosted checks in CI | done for contributors | the workflow runs `./checks` on a pull request; the owner's land runs it locally |
 | email notification | 0009's `NOTIFY_CMD` hook | a file plus one command is enough to start |
+| the price of a run | 0011 closes (`plan/amendments/0001-2026-12-01-price-is-paused.md`) | the row carries usage since 0023, and nothing asks for it yet |
 
 ## Working agreements
 
