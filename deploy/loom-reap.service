@@ -1,0 +1,7 @@
+[Unit]
+Description=loom: take back every expired lease
+
+[Service]
+Type=oneshot
+User=loom
+ExecStart=/usr/local/bin/loom --db /var/lib/loom/loom.db reap

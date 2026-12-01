@@ -1,0 +1,15 @@
+/target
+*.db
+*.db-wal
+*.db-shm
+/work
+.work/
+/cache
+.DS_Store
+__pycache__/
+.repos/
+.attic/
+references/*.txt
+node_modules/
+var/
+.sanitize*

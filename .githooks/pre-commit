@@ -1,0 +1,42 @@
+#!/bin/sh
+# SPDX-License-Identifier: LicenseRef-Proprietary
+# No commit while the code breaks the standards (`cargo xtask lint`) or a
+# changed line of Markdown breaks the prose rules in force. The full run is
+# `cargo xtask check`, at merge time. A warning or an error from the prose check
+# stops the commit; a suggestion shows and lets it through.
+#
+# Turn it on once per clone:  git config core.hooksPath .githooks
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+# A commit in the primary checkout, on a branch, is work in the one tree every
+# session and the owner read. It parks that tree on a branch no lane names, and
+# the next session inherits it. Work in a worktree (`AGENTS.md`, "Where you
+# work"); the branch there is yours alone. `main` itself commits here, and
+# `git commit --no-verify` is the escape git already gives.
+if [ "$(cd "$(git rev-parse --git-dir)" && pwd -P)" = "$(cd "$(git rev-parse --git-common-dir)" && pwd -P)" ] \
+  && [ "$(git rev-parse --abbrev-ref HEAD)" != main ]; then
+  branch="$(git rev-parse --abbrev-ref HEAD)"
+  folder="$(printf '%s' "$branch" | tr '/' '-')"
+  echo "pre-commit: this is the primary checkout, on $branch, not on a worktree." >&2
+  echo "pre-commit: work in a worktree: git worktree add -b $branch ../loom-$folder main" >&2
+  exit 1
+fi
+# loom is a Node project: ./checks is the check. Cargo is present only for the
+# crates that are being ported, and `cargo xtask` never existed here.
+if ! ./checks; then
+  echo "pre-commit: ./checks found something; nothing was committed" >&2
+  exit 1
+fi
+# The spec sits beside the main checkout. A worktree's top is deeper, so the
+# main checkout is found from git's common directory.
+if grep -qi 'prose check' quality/waivers.md 2>/dev/null; then
+  echo "pre-commit: prose check waived (quality/waivers.md)"
+  exit 0
+fi
+main="$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)"
+prose="$main/../spec/vale/prose-check.sh"
+if [ ! -f "$prose" ]; then
+  echo "pre-commit: the spec is not beside this repo; prose not checked" >&2
+  exit 0
+fi
+exec sh "$prose"

@@ -1,0 +1,7 @@
+*                       @hopecurrent/owners
+
+# The checks that judge a change must not be supplied by the change.
+/.loom/checks              @hopecurrent/owners
+/.github/               @hopecurrent/owners
+/plan/                  @hopecurrent/owners
+/bin/loom               @hopecurrent/owners

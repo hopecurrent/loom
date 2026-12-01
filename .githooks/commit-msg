@@ -1,0 +1,35 @@
+#!/bin/sh
+# K-fix-with-test
+sh "$(dirname "$0")/fix-with-test.sh" "$1" || exit 1
+# G-license-files, G-spdx, words
+sh "$(dirname "$0")/staged-checks.sh" || exit 1
+# SPDX-License-Identifier: LicenseRef-Proprietary
+# The git server refuses a commit whose subject does not match its
+# commitMessage.subjectPattern (the spec, WORKING.md, section 7; the
+# git worker repo), or one under 10 or over 1024 characters:
+#   ^(feat|fix|docs|chore|refactor|test|ci|build|perf|style)
+#   (\([a-z0-9-]+\))?!?: [a-z].+          (one line there)
+# If the server's rule changes, change it here; the copy kept and tested is
+# the setup repo's. Turn it on once per clone: git config core.hooksPath .githooks
+subject=$(sed -n '1p' "$1")
+TYPES="feat|fix|docs|chore|refactor|test|ci|build|perf|style"
+case "$subject" in
+  # an empty message is git's to refuse; a comment line means a template
+  "" | "#"*) exit 0 ;;
+esac
+if [ "${#subject}" -ge 10 ] && [ "${#subject}" -le 1024 ] \
+  && printf '%s\n' "$subject" \
+  | grep -Eq "^($TYPES)(\\([a-z0-9-]+\\))?!?: [a-z].+"; then
+  exit 0
+fi
+cat >&2 <<MSG
+commit-msg: the git server will refuse this subject:
+  $subject
+It wants  type(scope): description  with a one-word scope and a lowercase
+first word, 10 to 1024 characters, for example
+  feat(store): a conditional put loses a race cleanly
+  docs(harness): what the test harness holds
+Types: feat fix docs chore refactor test ci build perf style.
+The scope is optional.
+MSG
+exit 1

@@ -1,0 +1,95 @@
+# The specification of the gate
+
+**Reader.** Whoever builds the landing path, and whoever runs the check suite of
+the target repository. After reading, they can take ten branches that each pass
+on their own and land exactly the ones that keep passing together.
+
+MUST, MUST NOT, and SHOULD have the meaning RFC 2119 and RFC 8174 give them, and
+stand only in requirements. Requirements start with their ids.
+
+## Summary
+
+A worker's branch is green on the tree the worker built it on. That tree is not
+the tree it will land into. Ten workers start from the same base, each lands a
+green branch, and nobody has built the eleventh state (the combination).
+
+The gate is the only thing that tests the combination. It takes one branch at a
+time, merges it onto the current tip, and runs the full suite on the merged
+tree. Green there is green. Green on the worker's tree is a claim.
+
+## 1. Words
+
+| word | meaning here |
+|---|---|
+| candidate | a finished job's branch, offered for landing |
+| base commit | the commit `main` pointed at when the candidate was enqueued |
+| merged tree | the result of merging the candidate onto the current `main` |
+| check | one command the target repository names: build, test, lint, fmt |
+| land | move `main` to a commit that includes the candidate |
+| checks | the set of checks a target repository requires, owned by the target |
+| checks file | `.loom/checks` in the target repository: one shell command per line |
+
+## 2. Requirements
+
+### 2.1 Becoming a candidate
+
+**`GATE-candidate`.** Only a job in `succeeded` whose branch exists and whose
+recorded checks all passed MAY become a candidate.
+
+**`GATE-branch`.** A candidate MUST record the branch, the base commit, and the
+commit at its head.
+
+**`GATE-unique`.** A candidate MUST be enqueued once. A second enqueue of the
+same commit MUST be refused.
+
+### 2.2 Testing the combination
+
+**`GATE-merged`.** The gate MUST run every check on the merged tree, not on the
+candidate's own tree. A check that passed on the candidate alone is not
+evidence about the merge.
+
+**`GATE-serial`.** Exactly one candidate MUST land at a time. Two landings MUST
+NOT overlap.
+
+**`GATE-rebase`.** If `main` moved since the candidate was tested, the gate MUST
+merge again and re-run every check before landing.
+
+**`GATE-checks`.** The gate MUST use the target repository's own check command and
+MUST NOT hold an opinion about what a check should be. The gate applies the
+repository's checks and does not define them.
+
+**`GATE-checks-source`.** The gate MUST read the checks from `main`, not from the
+candidate's merged tree. A candidate MUST NOT be able to change the checks it
+is judged by.
+
+> **Informative.** Without this requirement a worker can add a weaker check to
+> the same commit it wants landed, and the gate reads the weaker one. The
+> candidate would grade itself, which is the one thing a gate exists to prevent.
+> The checks are read at `main`'s commit before the merge; the checks then run in the
+> merged tree.
+
+**`GATE-noforce`.** The gate MUST land by fast-forward or a merge commit. It
+MUST NOT force-push `main` and MUST NOT rewrite a landed commit.
+
+**`GATE-reject`.** A candidate whose merged tree fails a check MUST be rejected
+and MUST NOT land. It MUST be recorded as rejected, with the failing check.
+
+### 2.3 The record
+
+**`GATE-evidence`.** A landing MUST record the candidate, the base it was tested
+on, the commit it landed as, and every check that passed, with the time.
+
+**`GATE-truth`.** A landed commit MUST be one a fresh clone of `main` can build
+and pass every check from, with no state that exists only on the build box.
+
+## 3. Informative
+
+**Speculation.** Testing candidate *n+1* against *n*'s tree while *n* lands is
+the throughput move once serial landing is the bottleneck. It is deliberately
+not required here; it changes the failure modes (a speculative test is not a
+landing) and should be added only when the queue, not the box, is the limit.
+
+**Why one at a time.** Batching several candidates into one merged-tree run is
+tempting. It makes a failure ambiguous and makes the queue's throughput depend
+on the batch size rather than on the work. Start serial, measure, and batch only
+if the measurement says the suite is the cost.

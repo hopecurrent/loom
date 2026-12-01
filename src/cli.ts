@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * The broker, from a terminal. A thin layer over the `Jobs` need: this file
+ * parses arguments and prints one line; it never opens a database itself.
+ */
+import { DEFAULT_TTL_MS } from "./core/index.ts";
+import type { Jobs } from "./store.ts";
+
+export const USAGE = `usage: loom <command>
+
+  enqueue --id=ID --repo=NAME --task=PATH [--base=main] [--agent=NAME] [--priority=N]
+  claim   --worker=NAME [--ttl=MS]
+  beat    ID --fence=N
+  done    ID --fence=N [--outcome=succeeded|failed]
+  fail    ID --fence=N
+  reap
+  leases
+  events  [--after=N]
+  run     [--worker=NAME] [--ttl=MS] [--timeout=MS] [--project=NAME] [--session=ID]
+  cost    add|report|export …   (see: loom cost --help)
+  issue   check FILE…          (the sections a task file must state)
+  version`;
+
+interface Args {
+  positional: string[];
+  flags: Record<string, string | true>;
+}
+
+function parse(argv: readonly string[]): Args {
+  const positional: string[] = [];
+  const flags: Record<string, string | true> = {};
+  for (const arg of argv) {
+    if (!arg.startsWith("--")) {
+      positional.push(arg);
+      continue;
+    }
+    const body = arg.slice(2);
+    const eq = body.indexOf("=");
+    if (eq === -1) flags[body] = true;
+    else flags[body.slice(0, eq)] = body.slice(eq + 1);
+  }
+  return { positional, flags };
+}
+
+function text(flags: Args["flags"], name: string): string | undefined {
+  const value = flags[name];
+  return typeof value === "string" ? value : undefined;
+}
+
+function number_(flags: Args["flags"], name: string, fallback?: number): number | undefined {
+  const value = text(flags, name);
+  if (value === undefined) return fallback;
+  const n = Number(value);
+  if (!Number.isSafeInteger(n) || n < 0) throw new Error(`--${name} must be a whole number`);
+  return n;
+}
+
+export interface BrokerDeps {
+  jobs: Jobs;
+  now: () => number;
+  out: (line: string) => void;
+  err: (line: string) => void;
+}
+
+export async function brokerCommand(argv: readonly string[], deps: BrokerDeps): Promise<number> {
+  const [command, ...rest] = argv;
+  const { positional, flags } = parse(rest);
+  const { jobs, now, out, err } = deps;
+
+  try {
+    switch (command) {
+      case "enqueue": {
+        const job = await jobs.enqueue({
+          id: text(flags, "id") ?? "",
+          source: text(flags, "source") ?? "cli",
+          repo: text(flags, "repo") ?? "",
+          base: text(flags, "base") ?? "main",
+          task: text(flags, "task") ?? "",
+          agent: text(flags, "agent") ?? "agent",
+          priority: number_(flags, "priority", 0),
+          createdAt: now(),
+        });
+        out(`enqueued ${job.id} for ${job.repo}`);
+        return 0;
+      }
+      case "claim": {
+        const lease = await jobs.claim(
+          text(flags, "worker") ?? "worker",
+          number_(flags, "ttl", DEFAULT_TTL_MS) ?? DEFAULT_TTL_MS,
+          now(),
+        );
+        if (!lease) {
+          out("nothing to claim");
+          return 0;
+        }
+        out(`claimed ${lease.jobId} ${lease.worker} ${lease.fence} ${new Date(lease.until).toISOString()}`);
+        return 0;
+      }
+      case "beat": {
+        const id = positional[0] ?? text(flags, "id") ?? "";
+        const fence = number_(flags, "fence");
+        if (fence === undefined) throw new Error("--fence is required");
+        const ok = await jobs.heartbeat(id, fence, now());
+        if (!ok) {
+          err(`refused: ${id} fence ${fence} is stale`);
+          return 1;
+        }
+        out(`beat ${id} fence ${fence}`);
+        return 0;
+      }
+      case "done":
+      case "fail": {
+        const id = positional[0] ?? text(flags, "id") ?? "";
+        const fence = number_(flags, "fence");
+        if (fence === undefined) throw new Error("--fence is required");
+        const outcome = command === "fail" ? "failed" : (text(flags, "outcome") ?? "succeeded");
+        if (outcome !== "succeeded" && outcome !== "failed") throw new Error("--outcome is succeeded or failed");
+        const ok = await jobs.finish(id, fence, outcome, now());
+        if (!ok) {
+          err(`refused: ${id} fence ${fence} is stale`);
+          return 1;
+        }
+        out(`${outcome} ${id}`);
+        return 0;
+      }
+      case "reap": {
+        const n = await jobs.reap(now());
+        out(`reaped ${n} lease${n === 1 ? "" : "s"}`);
+        return 0;
+      }
+      case "leases": {
+        const all = await jobs.leases();
+        if (all.length === 0) out("no leases");
+        for (const lease of all) out(`${lease.jobId} ${lease.worker} ${lease.fence} ${new Date(lease.until).toISOString()}`);
+        return 0;
+      }
+      case "events": {
+        const after = number_(flags, "after", 0) ?? 0;
+        for (const event of await jobs.events(after)) out(`${event.seq} ${event.kind} ${event.jobId ?? "-"}`);
+        return 0;
+      }
+      case "help":
+      case undefined:
+        out(USAGE);
+        return 0;
+      default:
+        err(`loom: unknown command "${command}"`);
+        return 2;
+    }
+  } catch (error) {
+    err(`loom: ${(error as Error).message}`);
+    return 2;
+  }
+}

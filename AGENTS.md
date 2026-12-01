@@ -1,0 +1,132 @@
+# Read this before touching anything
+
+Loom is the machine layer for agent work on a repository. It hands out custody
+of a job, takes it back when the holder stops proving it is alive, records what
+happened, and lands only a merged tree that passed the repository's checks.
+
+## The parts
+
+| part | where | its job |
+|---|---|---|
+| core | `src/core` | states, fences, expiry, selection order. No IO and no clock: every rule takes `now`. |
+| store | `src/store.ts`, `src/schema.sql` | the `Jobs` need and its SQLite adapter: the one transaction that takes custody, the event log. One writer. |
+| command line | `bin/loom`, `src/cli.ts` | enqueue, claim, beat, done, fail, reap, leases, events. |
+| ledger | `src/ledger.ts`, `src/cost.ts` | what a run cost. |
+| deploy | `deploy/` | systemd unit, worker image, the shim a worker runs. |
+| bench | `bench/` | what one tree costs here, and mutants sharded on one box. The sizing decision, not the fleet. |
+| crates | `crates/` | the Rust loom was ported from: `loom-core` and `loom-store` are ported, `loom` is not. Not in the checks; removed when the last port lands. |
+| needs | `design/needs.md` | what the core needs and what supplies it. The code is a core with injected needs; a box is one adapter set. |
+| plan | `plan/` | the goal, the briefs, and the protocol. `plan/goal.md` is what done means; `plan/issues/` holds one work item each. |
+| lanes | `LANES.md` | the work in progress, one row per lane: who, state, what it waits on, branch, brief. |
+| research | `research/` | the evidence behind the plan: hosting, model cost, sessions, integration, vendor roles. Not normative. |
+| references | `references/` | external documents only, dated; plus `repos.md`, the pinned reference implementations. |
+
+`specs/` says what each part must do and is the normative layer. `design/`
+explains the shape and why. `plan/` says what to build next and in what order;
+`research/` is why. Keep those jobs separate.
+
+## Commands
+
+```sh
+./checks                             # node --test, eslint and tsc --noEmit; the only check
+./bin/loom enqueue --id=ID --repo=NAME --task=PATH
+./bin/loom claim --worker=NAME
+./bin/loom beat  ID --fence=N
+./bin/loom done  ID --fence=N
+./bin/loom reap
+./bin/loom cost report
+```
+
+`./bin/loom` runs from the checkout, because the PATH does not include it. Only
+these verbs exist today; `run`, `land`, `pr`, `session`, `serve`, and `issue`
+belong to open lanes (`LANES.md`), not to the command line yet.
+
+The HTTP door and the MCP door are planned lanes; today the command line is the
+only door. `crates/` holds the Rust the TypeScript is ported from and is not in
+the checks.
+
+`plan/PROTOCOL.md` states the gate. Today `./checks` and
+`.github/workflows/checks.yml` are its proof. When 0007 lands, the lander reads a target
+repository's `.loom/checks` and runs its commands. The case the protocol exists for is
+the test repository where two branches pass alone and fail together.
+
+The MCP door is a planned lane. Its handshake will start the real process, list
+the tools, and fail if a forbidden one exists; the rule that no tool lands is
+already in `specs/05-protocol.md`, and it holds whoever implements the door.
+
+## Where you work
+
+Work in a worktree. `~/hopecurrent/loom` is the primary checkout: read there,
+and do not commit there. A commit made there parks the one tree every session
+and the owner read on a branch nobody named, and the next session inherits it.
+
+```sh
+git -C ~/hopecurrent/loom worktree add -b <lane> ~/hopecurrent/loom-<lane> main
+cd ~/hopecurrent/loom-<lane>
+npm ci        # once per worktree; half a second from the npm cache
+```
+
+Run `npm ci` in a new worktree. Git ignores `node_modules/`, so a fresh
+worktree has none, and `./checks` needs `eslint` and `tsc` from it. It took half
+a second here, from the npm cache. `.githooks/pre-commit` refuses a commit made
+in the primary checkout on a branch; that is the rule, not a warning.
+
+Name the branch in the `LANES.md` row before the first commit, and close the row
+when it merges (`work-item-file-in-repo`).
+
+## Rules of this repo
+
+- **The fence is the invariant.** Every write a worker makes carries the fence
+  it was granted, and is refused unless it matches the job's current fence.
+  Every change of custody (a claim or a reap) advances it. Do not "fix" a
+  stale-work rejection by accepting the write; that turns a lost attempt into a
+  silent overwrite.
+- **Expiry is inclusive.** At `until` the fleet may already have handed the job
+  on. A heartbeat exactly at `until` is too late.
+- **Loom records; it does not judge.** It records that a job succeeded and
+  what checks ran. It does not decide the checks or accept a decision.
+  Loom runs the gate by running the target repository's own check command.
+- **No tool lands.** The MCP door may read, enqueue, cancel, and requeue. A
+  `land`, `merge`, `accept`, or `set_bar` tool is a bug, whatever the argument
+  for adding it. The MCP door is a planned lane; when it exists, its handshake
+  fails if a tool that lands appears.
+- **The MCP door never claims.** Custody belongs to the daemon and the reaper.
+  Two anything-that-claims is two dispatchers.
+- **The checks are read from `main`.** Not from the merged tree, and not from
+  the candidate. A candidate that can change its own checks grades itself.
+- **Land the tree you tested.** Landing re-merges and compares the resulting
+  tree to `tested_tree`. If they differ, the candidate goes back to the suite.
+  Do not weaken this to "the merge succeeded": a moved base is exactly the
+  case this catches.
+- **Serial landing.** One candidate per step. Batching makes a failure
+  ambiguous; speculation is the throughput answer, not batching.
+- **The clock is an argument.** `src/core` and `src/store.ts` never read the
+  clock; every rule takes `now`. Only the command line passes `Date.now()`. This
+  is what lets expiry be tested without sleeping.
+- **One dispatcher, one writer.** Selection happens against a snapshot, then the
+  claim is taken in a transaction. Two dispatchers on one store is a
+  bug, not a deployment; if we ever need it, selection moves into SQL with
+  `SKIP LOCKED` and `specs/02-leases.md` gains a requirement.
+- **A new rule comes with a failing test.** The lease rules are the hard part
+  of this repo; a change to them without a test that fails first is a rewrite.
+- **The org's rules are referenced, not restated.** Writing, commits and hooks
+  follow `../spec/WORKING.md` (`W-` and `G-` families) and
+  `../spec/docs/09-technical-writing-standards.md`; `.githooks/README.md` says which
+  copy is canonical. This file holds only what is this repository's own.
+
+- **No invented vocabulary.** Do not coin an acronym, framework, protocol, taxonomy, or named
+  pattern unless the task explicitly asks for one. Use the field's standard term; describe it in
+  ordinary words when none exists. A new name or framework is a question for the owner, not a
+  deliverable.
+
+- **No secrets in the tree, ever.** The repository is public. Keys live in the
+  environment, the provider's secret store, or a job-scoped token. It never lives
+  in a file, a fixture, a log, or a commit. 0013 adds a secret check to the checks
+  script, and it greps the tracked tree for private-key headers, provider token prefixes,
+  filled-in credential assignments, and the internal hostname. A commit that
+  trips it does not land. Deleting a key after committing it is not a fix:
+  rotate it, then scrub the history.
+
+- **No writes to a target.** Loom clones, branches `job/<id>`, and lands through
+  the gate. It never force-pushes, and a worker never holds a credential that
+  can write `main`.

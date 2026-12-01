@@ -1,0 +1,707 @@
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * The runner: one job, one worktree, one log.
+ *
+ * The runner is the only code that spawns an agent. It claims a job, prepares a
+ * worktree from the job's base, runs `AGENT_CMD` in it with an allowlisted
+ * environment, captures stdout and stderr in `var/log/<id>.log`, and reports the
+ * exit code as the outcome. A timeout kills the child's whole process group.
+ *
+ * The runner records; it does not judge. A zero exit is `succeeded` because the
+ * agent said so, not because the work is good. The gate decides that later.
+ */
+
+import { spawn, spawnSync } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { hostname } from "node:os";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { parseArgs } from "./args.ts";
+import { DEFAULT_TTL_MS } from "./core/index.ts";
+import type { Job, Lease } from "./core/index.ts";
+import { Ledger } from "./ledger.ts";
+import type { Project, RunKind } from "./ledger.ts";
+import { DEFAULT_DB, Store } from "./store.ts";
+import type { Jobs } from "./store.ts";
+
+/** One worktree per run, named by job id. */
+export const DEFAULT_WORKTREES_DIR = "var/worktrees";
+
+/** One log per run, named by job id. */
+export const DEFAULT_LOG_DIR = "var/log";
+
+/** A run that has not finished by now is killed, process group and all. */
+export const DEFAULT_TIMEOUT_MS = 30 * 60_000;
+
+/**
+ * The environment a child may inherit. Nothing else leaves the parent.
+ *
+ * `AGENT_CMD` is intentionally absent: the runner reads it to choose the child,
+ * the child does not need to know it. Provider keys are supplied by the
+ * deployment's allowlist, not by copying the whole environment.
+ */
+export const AGENT_ENV_ALLOWLIST = [
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "TERM",
+  "LANG",
+  "LANGUAGE",
+  "LC_ALL",
+  "LC_CTYPE",
+  "LC_MESSAGES",
+  "TZ",
+  "TMPDIR",
+  "TMP",
+  "TEMP",
+] as const;
+
+/** A refusal a person can act on. The command exits non-zero. */
+export class RunnerError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "RunnerError";
+  }
+}
+
+export interface AgentResult {
+  exitCode: number | null;
+  signal: NodeJS.Signals | null;
+  timedOut: boolean;
+  elapsedMs: number;
+}
+
+export interface PreparedWorktree {
+  /** The checkout, under `var/worktrees/<id>`. */
+  path: string;
+  /** The branch the agent works on, `job/<id>`. */
+  branch: string;
+  /** The repository the worktree came from. */
+  repo: string;
+}
+
+export interface RunOutcome extends AgentResult {
+  jobId: string;
+  outcome: "succeeded" | "failed";
+  worktree: string;
+  branch: string;
+  logPath: string;
+  ledgerRunId: string | null;
+  ledgerError: string | null;
+  /** `true` when the store accepted the result, `false` when the fence was stale. */
+  finished: boolean | null;
+  error: string | null;
+  startedAt: number;
+  endedAt: number;
+}
+
+/** The part of the store a run needs: custody, the job, and the report. */
+export interface RunnerJobs extends Jobs {
+  job(id: string): Promise<Job | undefined>;
+}
+
+export interface PrepareOptions {
+  cwd?: string;
+  worktreesDir?: string;
+  repoPath?: string;
+  logPath?: string;
+}
+
+export interface AgentOptions {
+  /** The command `AGENT_CMD` names. Run through `/bin/sh -c`-style spawn. */
+  command: string;
+  worktree: string;
+  task: string;
+  logPath: string;
+  env: Record<string, string>;
+  timeoutMs: number;
+  now?: () => number;
+}
+
+export interface RunOptions {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+  ttlMs?: number;
+  project?: Project;
+  sessionId?: string | null;
+  kind?: RunKind;
+  now?: () => number;
+  jobs?: RunnerJobs;
+  ledger?: Ledger;
+  worktreesDir?: string;
+  repoPath?: string;
+}
+
+export interface RunnerDeps {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  now?: () => number;
+  out?: (line: string) => void;
+  err?: (line: string) => void;
+  jobs?: Store;
+}
+
+/**
+ * Build the child's environment from the allowlist, then add the facts the
+ * runner knows and the child needs. A variable not in either set is dropped.
+ */
+export function agentEnvironment(
+  source: NodeJS.ProcessEnv = process.env,
+  extra: Record<string, string> = {},
+): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const name of AGENT_ENV_ALLOWLIST) {
+    const value = source[name];
+    if (typeof value === "string" && value !== "") env[name] = value;
+  }
+  env.PATH ??= "/usr/local/bin:/usr/bin:/bin";
+  for (const [name, value] of Object.entries(extra)) env[name] = value;
+  return env;
+}
+
+/** The timeout in force, from the environment or the built-in default. */
+export function timeoutFromEnvironment(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.LOOM_RUN_TIMEOUT_MS ?? env.AGENT_TIMEOUT_MS;
+  if (raw === undefined) return DEFAULT_TIMEOUT_MS;
+  if (!/^\d+$/.test(raw)) {
+    throw new RunnerError(`LOOM_RUN_TIMEOUT_MS must be a whole number of ms, got "${raw}"`);
+  }
+  const ms = Number(raw);
+  if (!Number.isSafeInteger(ms)) {
+    throw new RunnerError(`LOOM_RUN_TIMEOUT_MS is out of range: "${raw}"`);
+  }
+  return ms;
+}
+
+function appendLog(path: string, line: string): void {
+  appendFileSync(path, line.endsWith("\n") ? line : `${line}\n`, "utf8");
+}
+
+function isDirectory(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The repository a job names. An absolute path is used as given; a name is
+ * tried against the checkout and the conventional `var/repos` holding area.
+ */
+export function resolveRepo(repo: string, cwd: string = process.cwd()): string {
+  const candidates: string[] = [];
+  if (isAbsolute(repo)) {
+    candidates.push(repo);
+  } else {
+    candidates.push(resolve(cwd, repo));
+    candidates.push(resolve(cwd, "var/repos", `${repo}.git`));
+    candidates.push(resolve(cwd, "var/repos", repo));
+    candidates.push(resolve(cwd, `${repo}.git`));
+  }
+  for (const candidate of candidates) {
+    if (isDirectory(candidate)) return candidate;
+  }
+  throw new RunnerError(
+    `repository "${repo}" is not a directory; looked in ${candidates.join(", ")}`,
+  );
+}
+
+function gitEnvironment(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  // The job names its repository; a caller's GIT_DIR must not override it.
+  for (const name of [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_PREFIX",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  ]) {
+    delete env[name];
+  }
+  return env;
+}
+
+function git(args: readonly string[], cwd: string, logPath?: string): string {
+  const result = spawnSync("git", [...args], {
+    cwd,
+    encoding: "utf8",
+    env: gitEnvironment(),
+  });
+  const stdout = result.stdout.trim();
+  const stderr = result.stderr.trim();
+  if (result.error !== undefined) {
+    throw new RunnerError(`git ${args.join(" ")} failed: ${result.error.message}`);
+  }
+  if (result.status !== 0) {
+    if (logPath !== undefined) {
+      appendLog(logPath, `loom: git ${args.join(" ")} failed`);
+      if (stderr !== "") appendLog(logPath, stderr);
+    }
+    throw new RunnerError(`git ${args.join(" ")} failed: ${stderr}`);
+  }
+  if (logPath !== undefined && stdout !== "") appendLog(logPath, stdout);
+  return stdout;
+}
+
+/**
+ * Prepare the one worktree this run owns. A stale directory at the same path is
+ * removed first, so a retried job cannot inherit an earlier attempt's files.
+ */
+export function prepareWorktree(job: Job, options: PrepareOptions = {}): PreparedWorktree {
+  const cwd = options.cwd ?? process.cwd();
+  const root = options.worktreesDir === undefined
+    ? resolve(cwd, DEFAULT_WORKTREES_DIR)
+    : isAbsolute(options.worktreesDir)
+      ? options.worktreesDir
+      : resolve(cwd, options.worktreesDir);
+  const repo = options.repoPath ?? resolveRepo(job.repo, cwd);
+  const path = join(root, safeId(job.id));
+  const branch = `job/${safeId(job.id)}`;
+
+  mkdirSync(root, { recursive: true });
+
+  if (existsSync(path)) {
+    if (options.logPath !== undefined) {
+      appendLog(options.logPath, `loom: removing stale worktree ${path}`);
+    }
+    try {
+      git(["-C", repo, "worktree", "remove", "--force", path], cwd, options.logPath);
+    } catch {
+      // Not registered as a worktree: the path is still ours to remove.
+    }
+    rmSync(path, { recursive: true, force: true });
+  }
+  try {
+    git(["-C", repo, "worktree", "prune"], cwd, options.logPath);
+  } catch {
+    // Pruning is housekeeping; the add below is the operation that matters.
+  }
+
+  git(
+    ["-C", repo, "worktree", "add", "-B", branch, path, job.base],
+    cwd,
+    options.logPath,
+  );
+  return { path, branch, repo };
+}
+
+/** Quote one argument for the shell the agent command runs under. */
+function shellQuote(value: string): string {
+  return `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * Run the agent with stdout and stderr going to the log. `detached` puts the
+ * child in its own process group, so the timeout can kill the group rather than
+ * only the shell that started it.
+ */
+export function runAgent(options: AgentOptions): Promise<AgentResult> {
+  const now = options.now ?? Date.now;
+  const started = now();
+  const logFd = openSync(options.logPath, "a");
+  // AGENT_CMD is trusted configuration; the three arguments are the runner's
+  // and are quoted, so a job id or path cannot become shell syntax.
+  const commandLine = [
+    options.command,
+    shellQuote(options.worktree),
+    shellQuote(options.task),
+    shellQuote(options.logPath),
+  ].join(" ");
+
+  return new Promise<AgentResult>((settle) => {
+    let child: ChildProcess;
+    try {
+      child = spawn(commandLine, [], {
+        cwd: options.worktree,
+        env: options.env,
+        detached: true,
+        shell: true,
+        stdio: ["ignore", logFd, logFd],
+      });
+    } catch (error) {
+      closeSync(logFd);
+      appendLog(options.logPath, `loom: could not spawn AGENT_CMD: ${String(error)}`);
+      settle({ exitCode: null, signal: null, timedOut: false, elapsedMs: now() - started });
+      return;
+    }
+
+    let done = false;
+    let timedOut = false;
+    let timer: NodeJS.Timeout | undefined;
+
+    const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
+      if (done) return;
+      done = true;
+      if (timer !== undefined) clearTimeout(timer);
+      closeSync(logFd);
+      settle({ exitCode: code, signal, timedOut, elapsedMs: now() - started });
+    };
+
+    child.once("error", (error) => {
+      appendLog(options.logPath, `loom: agent process error: ${error.message}`);
+      finish(null, null);
+    });
+    child.once("close", (code, signal) => finish(code, signal));
+
+    if (options.timeoutMs > 0) {
+      timer = setTimeout(() => {
+        if (done) return;
+        timedOut = true;
+        appendLog(
+          options.logPath,
+          `loom: timed out after ${options.timeoutMs} ms; killing process group`,
+        );
+        killProcessGroup(child);
+      }, options.timeoutMs);
+      timer.unref();
+    }
+  });
+}
+
+/** SIGKILL the child's process group; fall back to the child alone. */
+function killProcessGroup(child: ChildProcess): void {
+  const pid = child.pid;
+  if (pid === undefined) return;
+  try {
+    process.kill(-pid, "SIGKILL");
+    return;
+  } catch {
+    // Not a group leader, or already gone: try the child itself.
+  }
+  try {
+    child.kill("SIGKILL");
+  } catch {
+    // Already dead: the close event will settle the run.
+  }
+}
+
+/** A job id names a path and a branch, so it may not leave its directory. */
+function safeId(id: string): string {
+  if (
+    !/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(id) ||
+    id.includes("..") ||
+    id.endsWith(".lock")
+  ) {
+    throw new RunnerError(
+      `job id "${id}" cannot name a worktree: letters, digits, dot, dash and underscore only`,
+    );
+  }
+  return id;
+}
+
+function branchExists(worktree: string, branch: string): boolean {
+  try {
+    git(["-C", worktree, "rev-parse", "--verify", `refs/heads/${branch}`], worktree);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function asProject(value: string): string {
+  const project = value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64)
+    .replace(/-+$/g, "");
+  if (project === "") {
+    throw new RunnerError(`project "${value}" has no letters or digits to name it by`);
+  }
+  return project;
+}
+
+/** `loom` for a repository called `loom.git`, or an explicit project name. */
+function projectFor(job: Job, explicit: string | undefined, env: NodeJS.ProcessEnv): Project {
+  const named = explicit ?? env.LOOM_PROJECT;
+  if (named !== undefined) return asProject(named);
+  const fromRepo = basename(job.repo).replace(/\.git$/, "");
+  try {
+    return asProject(fromRepo);
+  } catch {
+    return "loom";
+  }
+}
+
+function textFlag(flags: Record<string, string | true>, name: string): string | undefined {
+  const value = flags[name];
+  if (value === true) throw new RunnerError(`--${name} needs a value`);
+  return value;
+}
+
+function integerFlag(
+  flags: Record<string, string | true>,
+  name: string,
+  fallback?: number,
+): number {
+  const value = textFlag(flags, name);
+  if (value === undefined) {
+    if (fallback !== undefined) return fallback;
+    throw new RunnerError(`--${name} is required`);
+  }
+  if (!/^\d+$/.test(value)) {
+    throw new RunnerError(`--${name} must be a whole number, got "${value}"`);
+  }
+  const n = Number(value);
+  if (!Number.isSafeInteger(n)) {
+    throw new RunnerError(`--${name} is out of range: "${value}"`);
+  }
+  return n;
+}
+
+/**
+ * Run one claimed job: prepare, execute, record. When `jobs` is supplied the
+ * runner also reports the outcome, presenting the fence it was granted.
+ *
+ * A preparation failure is still a failed run, and still leaves a log. The
+ * ledger row is attempted for every claimed run, because a run that happened
+ * without a row is a month that does not add up.
+ */
+export async function runJob(
+  job: Job,
+  lease: Lease,
+  options: RunOptions = {},
+): Promise<RunOutcome> {
+  const cwd = options.cwd ?? process.cwd();
+  const env = options.env ?? process.env;
+  const now = options.now ?? Date.now;
+  const timeoutMs = options.timeoutMs ?? timeoutFromEnvironment(env);
+  const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
+  const id = safeId(job.id);
+  const startedAt = now();
+  const logPath = resolve(cwd, DEFAULT_LOG_DIR, `${id}.log`);
+  const branch = `job/${id}`;
+  const worktreeRoot = options.worktreesDir === undefined
+    ? resolve(cwd, DEFAULT_WORKTREES_DIR)
+    : isAbsolute(options.worktreesDir)
+      ? options.worktreesDir
+      : resolve(cwd, options.worktreesDir);
+  const worktreePath = join(worktreeRoot, id);
+
+  mkdirSync(dirname(logPath), { recursive: true });
+  writeFileSync(logPath, "");
+  appendLog(logPath, `loom: run ${job.id} fence ${lease.fence} worker ${lease.worker}`);
+  appendLog(logPath, `loom: base ${job.base} repo ${job.repo} task ${job.task}`);
+
+  let prepared: PreparedWorktree | undefined;
+  let agent: AgentResult = {
+    exitCode: null,
+    signal: null,
+    timedOut: false,
+    elapsedMs: 0,
+  };
+  let error: string | null = null;
+
+  let heartbeat: NodeJS.Timeout | undefined;
+  try {
+    prepared = prepareWorktree(job, {
+      cwd,
+      worktreesDir: worktreeRoot,
+      repoPath: options.repoPath,
+      logPath,
+    });
+    appendLog(logPath, `loom: worktree ${prepared.path} branch ${prepared.branch}`);
+
+    const command = env.AGENT_CMD?.trim();
+    if (command === undefined || command === "") {
+      throw new RunnerError("AGENT_CMD is required");
+    }
+
+    const childEnv = agentEnvironment(env, {
+      LOOM_JOB_ID: job.id,
+      LOOM_JOB_FENCE: String(lease.fence),
+      LOOM_REPO: job.repo,
+      LOOM_BASE: job.base,
+      LOOM_TASK: job.task,
+      LOOM_WORKTREE: prepared.path,
+      LOOM_LOG: logPath,
+      CARGO_TARGET_DIR: join(worktreeRoot, `${job.id}.target`),
+      CARGO_INCREMENTAL: "0",
+    });
+
+    if (options.jobs !== undefined && ttlMs > 0) {
+      const every = Math.max(1, Math.floor(ttlMs / 3));
+      heartbeat = setInterval(() => {
+        void options.jobs
+          ?.heartbeat(job.id, lease.fence, now(), ttlMs)
+          .then((held) => {
+            if (!held) appendLog(logPath, "loom: heartbeat refused; the fence is stale");
+          });
+      }, every);
+      heartbeat.unref();
+    }
+
+    agent = await runAgent({
+      command,
+      worktree: prepared.path,
+      task: job.task,
+      logPath,
+      env: childEnv,
+      timeoutMs,
+      now,
+    });
+  } catch (caught) {
+    error = caught instanceof Error ? caught.message : String(caught);
+    appendLog(logPath, `loom: ${error}`);
+  } finally {
+    if (heartbeat !== undefined) clearInterval(heartbeat);
+  }
+
+  const endedAt = now();
+  const elapsedMs = Math.max(1, endedAt - startedAt);
+  appendLog(
+    logPath,
+    `loom: exit ${agent.exitCode ?? "none"} signal ${agent.signal ?? "none"} timedOut=${agent.timedOut} elapsedMs=${elapsedMs}`,
+  );
+
+  let outcome: "succeeded" | "failed" =
+    error === null && !agent.timedOut && agent.exitCode === 0 ? "succeeded" : "failed";
+
+  if (outcome === "succeeded" && prepared !== undefined) {
+    if (!branchExists(prepared.path, prepared.branch)) {
+      outcome = "failed";
+      error = `the run left no branch ${prepared.branch}`;
+      appendLog(logPath, `loom: ${error}`);
+    }
+  }
+
+  let ledgerRunId: string | null = null;
+  let ledgerError: string | null = null;
+  const project = projectFor(job, options.project, env);
+  try {
+    const ledger = options.ledger ?? Ledger.open(join(cwd, DEFAULT_DB));
+    try {
+      const record = ledger.addRun({
+        runId: `${job.id}#${lease.fence}`,
+        project,
+        kind: options.kind ?? "task",
+        startedAt: new Date(startedAt).toISOString(),
+        endedAt: new Date(endedAt).toISOString(),
+        sessionId: options.sessionId ?? null,
+        issue: null,
+        repo: job.repo,
+        measured: {
+          sandboxMs: elapsedMs,
+          cpuMs: null,
+          vcpuMilli: 0,
+          mib: 0,
+          diskMb: 0,
+          model: null,
+          tokensIn: 0,
+          tokensOut: 0,
+          tokensCached: 0,
+          tokensCacheWrite: 0,
+        },
+      });
+      ledgerRunId = record.runId;
+    } finally {
+      if (options.ledger === undefined) ledger.close();
+    }
+  } catch (caught) {
+    ledgerError = caught instanceof Error ? caught.message : String(caught);
+    appendLog(logPath, `loom: ledger row refused: ${ledgerError}`);
+  }
+
+  let finished: boolean | null = null;
+  if (options.jobs !== undefined) {
+    try {
+      finished = await options.jobs.finish(job.id, lease.fence, outcome, endedAt);
+      if (!finished) appendLog(logPath, "loom: result refused; the fence is stale");
+    } catch (caught) {
+      finished = false;
+      const message = caught instanceof Error ? caught.message : String(caught);
+      appendLog(logPath, `loom: result refused: ${message}`);
+    }
+  }
+
+  return {
+    ...agent,
+    jobId: job.id,
+    outcome,
+    worktree: prepared?.path ?? worktreePath,
+    branch,
+    logPath,
+    ledgerRunId,
+    ledgerError,
+    finished,
+    error,
+    startedAt,
+    endedAt,
+  };
+}
+
+/**
+ * `loom run`: claim one job, run it, report it. One process, one job; the
+ * caller decides how many run.
+ */
+export async function runnerCommand(
+  argv: readonly string[],
+  deps: RunnerDeps = {},
+): Promise<number> {
+  const { flags } = parseArgs(["run", ...argv]);
+  const cwd = deps.cwd ?? process.cwd();
+  const env = deps.env ?? process.env;
+  const now = deps.now ?? Date.now;
+  const out = deps.out ?? ((line: string) => console.log(line));
+  const err = deps.err ?? ((line: string) => console.error(line));
+
+  const store = deps.jobs ?? Store.open(join(cwd, DEFAULT_DB));
+  try {
+    const worker = textFlag(flags, "worker") ?? env.WORKER_ID ?? hostname();
+    const ttlMs = integerFlag(flags, "ttl", DEFAULT_TTL_MS);
+    const timeoutMs = textFlag(flags, "timeout") === undefined
+      ? timeoutFromEnvironment(env)
+      : integerFlag(flags, "timeout");
+    const lease = await store.claim(worker, ttlMs, now());
+    if (lease === null) {
+      out("nothing to claim");
+      return 0;
+    }
+    const job = await store.job(lease.jobId);
+    if (job === undefined) {
+      err(`loom run: claimed ${lease.jobId} but the store has no such job`);
+      return 2;
+    }
+
+    const result = await runJob(job, lease, {
+      cwd,
+      env,
+      timeoutMs,
+      ttlMs,
+      project: textFlag(flags, "project"),
+      sessionId: textFlag(flags, "session") ?? null,
+      now,
+      jobs: store,
+    });
+    out(
+      `run ${result.jobId} ${result.outcome} exit=${result.exitCode ?? "-"} ms=${result.elapsedMs} log=${result.logPath} branch=${result.branch}`,
+    );
+    if (result.error !== null) err(`loom run: ${result.error}`);
+    if (result.ledgerError !== null) err(`loom run: ledger: ${result.ledgerError}`);
+    return result.outcome === "succeeded" && result.ledgerError === null && result.finished !== false
+      ? 0
+      : 1;
+  } catch (caught) {
+    const message = caught instanceof Error ? caught.message : String(caught);
+    err(`loom run: ${message}`);
+    return 2;
+  } finally {
+    if (deps.jobs === undefined) store.close();
+  }
+}

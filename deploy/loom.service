@@ -1,0 +1,24 @@
+[Unit]
+Description=loom worker fleet
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=loom
+Group=loom
+StateDirectory=loom
+ExecStart=/usr/local/bin/loom --db /var/lib/loom/loom.db serve --addr 127.0.0.1:8787
+Restart=on-failure
+RestartSec=2
+Environment=RUST_LOG=info
+
+# The broker needs the work area only to clean up after a reap.
+ReadWritePaths=/var/lib/loom /srv/work
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

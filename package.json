@@ -1,0 +1,19 @@
+{
+  "name": "loom",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "The broker, the runner, and the land.",
+  "scripts": {
+    "test": "node --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit",
+    "check": "./checks",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "eslint": "^9.39.5",
+    "typescript": "^5.7.0",
+    "typescript-eslint": "^8.74.0"
+  }
+}

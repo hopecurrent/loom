@@ -1,0 +1,100 @@
+# The specification of a job
+
+**Reader.** Whoever enqueues work (the caller service, the command line, a test)
+and whoever runs it. After reading, they can hand Loom one unit of
+work and know every state it may pass through.
+
+MUST, MUST NOT, and SHOULD have the meaning RFC 2119 and RFC 8174 give them, and
+stand only in requirements. Requirements start with their ids.
+
+## Summary
+
+A job is one unit of work a worker may be handed: a repository, a starting
+commit, an agent to run, and a task for that agent to carry out. A job is
+identified by an id the caller chooses. Loom stores the job, hands it out under
+a lease, and records how it ended.
+
+A job carries *where* and *what*, never *whether it was good*. The last of those
+belongs to the gate.
+
+## 1. Words
+
+| word | meaning here |
+|---|---|
+| job | one unit of work, identified by `id` |
+| source | who asked for the job: `the caller`, `cli`, `cron`, or a test |
+| repo | which repository the job runs in, as a stable slug |
+| base | the commit or branch the worker branches from |
+| task | a path or reference to the instruction the agent reads |
+| agent | which worker image and configuration runs the task |
+| attempt | one claim of one job; a job may be claimed more than once |
+| state | what kind of custody the job is in |
+
+## 2. Requirements
+
+### 2.1 Identity
+
+**`JOB-id`.** A job MUST have an `id` supplied by the caller. The id MUST be 1
+to 128 bytes of printable ASCII and MUST NOT contain whitespace.
+
+**`JOB-idempotent`.** Enqueueing a job whose `id` is already known MUST NOT
+create a second job and MUST NOT change the stored one. A caller that retries a
+request must be unable to create the work twice.
+
+**`JOB-source`.** Every job MUST record its source.
+
+### 2.2 Content
+
+**`JOB-where`.** A job MUST name its `repo` and its `base`.
+
+**`JOB-what`.** A job MUST name its `agent` and its `task`.
+
+**`JOB-priority`.** A job MUST carry an integer priority, defaulting to 0.
+Selection MUST prefer a higher priority.
+
+**`JOB-attempts`.** A job MUST carry `max_attempts`, defaulting to 2. A claim
+MUST increment `attempts`. A job whose `attempts` has reached `max_attempts`
+MUST NOT be claimable again.
+
+### 2.3 States
+
+**`JOB-states`.** A job's state MUST be exactly one of:
+
+| state | meaning |
+|---|---|
+| `queued` | waiting to be claimed |
+| `leased` | claimed, not yet reported started |
+| `running` | the worker reported it started |
+| `succeeded` | the attempt ended green |
+| `failed` | the attempt ended red |
+| `cancelled` | a person took it away |
+| `lost` | custody expired with no attempts left |
+
+**`JOB-terminal`.** A job in `succeeded`, `failed`, `cancelled`, or `lost` MUST
+NOT be claimable and MUST NOT be reaped.
+
+**`JOB-custody`.** Only a job in `leased` or `running` MAY accept a result.
+
+**`JOB-transitions`.** The only transitions are:
+
+| from | to | cause |
+|---|---|---|
+| `queued` | `leased` | a claim |
+| `leased` | `running` | the worker reports started |
+| `leased`, `running` | `succeeded`, `failed` | a result on a live fence |
+| any non-terminal | `cancelled` | a cancel |
+| `leased`, `running` | `queued`, `lost` | a reap |
+
+### 2.4 The record
+
+**`JOB-event`.** Every change of state MUST append an event with a strictly
+increasing sequence number, the time, the kind, the job id, and a detail.
+
+**`JOB-history`.** An event MUST NOT be updated or deleted. The event log is
+the record of what the fleet did, and a correction is a new event.
+
+## 3. Informative
+
+The spec deliberately does not say what "succeeded" means. Loom records the
+worker's own report; the checks that justify it are named separately and the
+gate is what turns them into a landing. A job can succeed and still never land.

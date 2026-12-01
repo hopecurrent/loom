@@ -1,0 +1,128 @@
+# loom
+
+A lease broker that runs the gate for agent work on a repository. It hands a job to one
+worker, takes it back when the holder stops proving it is alive, records what
+happened, and lands only what the merged tree proves green. Where the workers
+run is a deployment choice: one machine, a sandbox fleet, or the laptop in front
+of you. The code needs Node and a git remote.
+
+The caller decides *what* work exists and *who* does it. Loom decides *where* it
+runs, *how many* at once, *what happens when a worker dies*, and *whether the
+tree it produced may land*. A caller should not know about worktrees, and Loom
+should not learn the caller's vocabulary.
+
+> **In development.** Version `0.0.x`. The broker, the store, the fence and the
+> ledger run; the runner, the land and the session are the next lanes
+> (`LANES.md`). Apache-2.0; see `LICENSE`.
+
+## Parts
+
+| part | where | its job |
+|---|---|---|
+| core | `src/core` | states, fence, expiry, selection. No IO and no clock: every rule takes `now`. |
+| store | `src/store.ts` | the `Jobs` need and its SQLite adapter: the one transaction that takes custody. |
+| command line | `bin/loom`, `src/cli.ts` | enqueue, claim, beat, done, fail, reap, leases, events. |
+| ledger | `src/ledger.ts`, `src/cost.ts` | what a run cost, from the first dollar. |
+| needs | `design/needs.md` | what the core needs, and what supplies each one. |
+| plan | `plan/` | the goal, the briefs, and the land protocol. `LANES.md` says what is open. |
+| specs | `specs/` | the normative layer: what each requirement is. |
+
+`design/` explains the shape and why. `research/` is the evidence behind it.
+
+## What it is not
+
+It is a **broker**. It hands out custody of a job, takes it back when the holder
+stops proving it is alive, and records what happened. It is not an agent, it
+never writes to a target repository except through a worker's own branch, and it
+never decides whether work is good. Loom applies the target repository's own
+checks; Loom applies them and does not define them.
+
+Three words, used the same way everywhere below:
+
+- the **checks** are the target repository's own check commands, in `.loom/checks`;
+- the **gate** is the rule that only a merged tree that passed the checks may land;
+- **loom runs the gate**. On a forge, the queue runs it and loom supplies the
+  check; with no forge, `loom land` runs it behind a lock.
+
+## The loop
+
+```
+enqueue ──▶ queued ──claim──▶ leased ──start──▶ running ──result──▶ succeeded | failed
+                ▲                │
+                └──── reap ──────┘   (lease expired: fence advances, attempt spent)
+```
+
+Each change of custody advances a **fence**. Every write a worker makes carries
+the fence it was granted. A worker whose lease expired and whose job was handed
+on presents a stale fence and is refused: that is the whole correctness story,
+and it is why a slow worker cannot overwrite a newer attempt.
+
+## The gate
+
+A branch is green on the worker's tree, not on the tree it will land into. Ten workers start from one base, each lands something green, and
+nobody has built the combination. The gate is the only thing that tests it: it
+merges a candidate onto the current `main`, runs the repository's own checks in the
+merged tree, and lands only if that merged tree is the tree the checks saw.
+
+The checks belong to the target repository, in `.loom/checks`: one shell command per
+line, `#` for a comment.
+
+```
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo nextest run --workspace
+```
+
+Two rules make it safe to trust:
+
+- the checks are read from `main`, so a candidate cannot widen its own acceptance;
+- a landing re-merges and compares the tree, so a green candidate whose base
+  moved is retested rather than landed.
+
+On a forge the same rules are the pull request and its required check; the land
+protocol is in `plan/PROTOCOL.md`. A repository with no `.loom/checks` is never
+landed: the gate will not invent one.
+
+## Running it
+
+```sh
+./bin/loom enqueue --id=j1 --repo=app --task=specs/feature.md
+./bin/loom claim   --worker=w1
+./bin/loom beat    j1 --fence=1
+./bin/loom done    j1 --fence=1
+./bin/loom reap              # take back every expired lease; run on a timer
+./bin/loom leases            # who holds what right now
+./bin/loom events            # the append-only record
+./bin/loom cost report       # what the month cost
+```
+
+`var/loom.db` is the store and `var/costs/` the monthly export; both live
+beside the command (`design/runtime.md`). The HTTP door and the MCP door are
+planned lanes, not present code: today the command line is the only door.
+
+The checkout runs on Node 24 with no build step; the command is `./bin/loom`.
+Run it from the checkout, because the PATH does not include it. Only the verbs
+listed here exist today; `loom run`, `loom land`, `loom pr`, `loom session`,
+`loom serve`, and `loom issue` belong to open lanes (`LANES.md`); none is a
+command yet.
+
+## Where to start
+
+- `GETTING-STARTED.md`: install it, run the checks, and drive the broker.
+- `plan/goal.md`: what the project is for, and what "done" means.
+- `plan/PLAN.md`: the tasks that get it there; `LANES.md` says what is open.
+- `plan/PROTOCOL.md`: how a task lands.
+- `design/needs.md`: what the core needs and what supplies each one.
+- `design/runtime.md`: what is durable, what is rebuilt, and what it loses.
+- `specs/`: the normative layer; `research/`: the evidence.
+
+## Checking
+
+```sh
+./checks                 # node --test, eslint and tsc --noEmit; the same checks CI runs
+git config core.hooksPath .githooks   # once per clone
+```
+
+A contributor's change lands as a pull request whose `checks` check passes. The
+owner's own work lands by `loom land` once 0007 lands. `plan/PROTOCOL.md` has the
+four rules that make that safe.

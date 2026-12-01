@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { Ledger } from "../src/ledger.ts";
+import { runnerCommand } from "../src/runner.ts";
+import { Store } from "../src/store.ts";
+import type { Job } from "../src/core/index.ts";
+
+/**
+ * Every test here runs a fake agent in a temporary repository. The question is
+ * one run: did it get one worktree, one log, an allowlisted environment, and a
+ * ledger row, and did a timeout kill the process group rather than only the
+ * shell?
+ */
+
+const GIT_ENV: NodeJS.ProcessEnv = {
+  ...process.env,
+  GIT_AUTHOR_NAME: "loom-test",
+  GIT_AUTHOR_EMAIL: "loom-test@example.com",
+  GIT_COMMITTER_NAME: "loom-test",
+  GIT_COMMITTER_EMAIL: "loom-test@example.com",
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_TERMINAL_PROMPT: "0",
+};
+// A hook runs with git's own variables pointing at the hook's repository. The
+// tests make their own repository, so those must not leak into it.
+for (const name of [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_PREFIX",
+  "GIT_COMMON_DIR",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+]) {
+  delete GIT_ENV[name];
+}
+
+function git(cwd: string, args: readonly string[]): string {
+  return execFileSync("git", [...args], { cwd, encoding: "utf8", env: GIT_ENV }).trim();
+}
+
+function makeRepo(dir: string): string {
+  const repo = join(dir, "repo");
+  mkdirSync(repo, { recursive: true });
+  git(repo, ["init", "-b", "main"]);
+  writeFileSync(join(repo, "README.md"), "the base\n");
+  writeFileSync(join(repo, "TASK.md"), "do the work\n");
+  git(repo, ["add", "README.md", "TASK.md"]);
+  git(repo, ["commit", "-m", "base"]);
+  return repo;
+}
+
+function writeScript(dir: string, name: string, body: string): string {
+  const path = join(dir, `${name}.sh`);
+  writeFileSync(path, `#!/bin/sh\nset -eu\n${body}\n`, { encoding: "utf8" });
+  chmodSync(path, 0o755);
+  return path;
+}
+
+async function withTemp(fn: (dir: string) => Promise<void>): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), "loom-runner-"));
+  try {
+    await fn(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+async function enqueue(dir: string, repo: string, id: string): Promise<void> {
+  const store = Store.open(join(dir, "var/loom.db"));
+  try {
+    await store.enqueue({
+      id,
+      source: "test",
+      repo,
+      base: "main",
+      task: join(repo, "TASK.md"),
+      agent: "fake",
+      createdAt: 1_000,
+    });
+  } finally {
+    store.close();
+  }
+}
+
+interface RunResult {
+  status: number;
+  out: string;
+  err: string;
+}
+
+async function run(
+  dir: string,
+  env: NodeJS.ProcessEnv,
+  args: readonly string[] = [],
+): Promise<RunResult> {
+  const out: string[] = [];
+  const err: string[] = [];
+  const status = await runnerCommand(["--worker=w1", ...args], {
+    cwd: dir,
+    env: { ...process.env, ...env },
+    out: (line) => out.push(line),
+    err: (line) => err.push(line),
+  });
+  return { status, out: out.join("\n"), err: err.join("\n") };
+}
+
+async function readJob(dir: string, id: string): Promise<Job | undefined> {
+  const store = Store.open(join(dir, "var/loom.db"));
+  try {
+    return await store.job(id);
+  } finally {
+    store.close();
+  }
+}
+
+function readRuns(dir: string): ReturnType<Ledger["runs"]> {
+  const ledger = Ledger.open(join(dir, "var/loom.db"));
+  try {
+    return ledger.runs();
+  } finally {
+    ledger.close();
+  }
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function waitUntilDead(pid: number): Promise<boolean> {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    if (!alive(pid)) return true;
+    await new Promise<void>((resolvePromise) => {
+      setTimeout(resolvePromise, 20);
+    });
+  }
+  return false;
+}
+
+test("a successful run leaves one worktree, one log, one branch and a ledger row", async () => {
+  await withTemp(async (dir) => {
+    const repo = makeRepo(dir);
+    const agent = writeScript(
+      dir,
+      "success",
+      [
+        "printf 'agent output\\n'",
+        `printf 'secret=%s\\n' "\${LOOM_TEST_SECRET:-absent}"`,
+        "printf 'made by the agent\\n' > agent.txt",
+        "git add agent.txt",
+        "git -c user.name=agent -c user.email=agent@example.com commit -m 'agent: work'",
+        `printf 'branch=%s\\n' "$(git rev-parse --abbrev-ref HEAD)"`,
+      ].join("\n"),
+    );
+    await enqueue(dir, repo, "j1");
+
+    const result = await run(
+      dir,
+      { AGENT_CMD: agent, LOOM_TEST_SECRET: "test-must-not-leak" },
+      ["--timeout=5000"],
+    );
+    assert.equal(result.status, 0, result.err);
+    assert.match(result.out, /^run j1 succeeded exit=0 /);
+
+    const worktree = join(dir, "var/worktrees/j1");
+    const logPath = join(dir, "var/log/j1.log");
+    assert.ok(existsSync(worktree), "the worktree is under var/worktrees/<id>");
+    assert.ok(existsSync(logPath), "the log is under var/log/<id>.log");
+    assert.ok(existsSync(join(worktree, "agent.txt")));
+    assert.equal(git(worktree, ["rev-parse", "--abbrev-ref", "HEAD"]), "job/j1");
+    assert.equal(
+      git(repo, ["rev-parse", "--verify", "refs/heads/job/j1"]),
+      git(worktree, ["rev-parse", "HEAD"]),
+      "the branch is in the worktree and carries the agent's commit",
+    );
+
+    const log = readFileSync(logPath, "utf8");
+    assert.match(log, /agent output/);
+    assert.match(log, /secret=absent/, "the whole parent environment was not passed");
+    assert.match(log, /branch=job\/j1/);
+    assert.match(log, /loom: exit 0 /);
+
+    assert.equal((await readJob(dir, "j1"))?.state, "succeeded");
+    const runs = readRuns(dir);
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0]?.runId, "j1#1");
+    assert.equal(runs[0]?.project, "repo");
+    assert.equal(runs[0]?.repo, repo);
+    assert.ok((runs[0]?.measured.sandboxMs ?? 0) >= 1);
+  });
+});
+
+test("a non-zero exit is the outcome: failed, with the log and the branch left behind", async () => {
+  await withTemp(async (dir) => {
+    const repo = makeRepo(dir);
+    const base = git(repo, ["rev-parse", "main"]);
+    const agent = writeScript(dir, "fail", "printf 'the agent failed\\n'\nexit 7");
+    await enqueue(dir, repo, "j2");
+
+    const result = await run(dir, { AGENT_CMD: agent }, ["--timeout=5000"]);
+    assert.equal(result.status, 1);
+    assert.match(result.out, /^run j2 failed exit=7 /);
+
+    const log = readFileSync(join(dir, "var/log/j2.log"), "utf8");
+    assert.match(log, /the agent failed/);
+    assert.match(log, /loom: exit 7 /);
+    assert.ok(existsSync(join(dir, "var/worktrees/j2")));
+    assert.equal(git(repo, ["rev-parse", "refs/heads/job/j2"]), base);
+
+    assert.equal((await readJob(dir, "j2"))?.state, "failed");
+    assert.equal(readRuns(dir).length, 1, "a failed run still has a cost row");
+  });
+});
+
+test("a timeout kills the process group and reports failed", async () => {
+  await withTemp(async (dir) => {
+    const repo = makeRepo(dir);
+    const agent = writeScript(
+      dir,
+      "slow",
+      [
+        "sleep 30 &",
+        "child=$!",
+        `printf '%s\\n' "$child" > "$LOOM_LOG.helper"`,
+        'wait "$child"',
+      ].join("\n"),
+    );
+    await enqueue(dir, repo, "j3");
+
+    const started = Date.now();
+    const result = await run(dir, { AGENT_CMD: agent }, ["--timeout=300"]);
+    const elapsed = Date.now() - started;
+    assert.equal(result.status, 1);
+    assert.match(result.out, /^run j3 failed /);
+    assert.ok(elapsed < 5_000, `the timeout returned promptly, took ${elapsed} ms`);
+
+    const log = readFileSync(join(dir, "var/log/j3.log"), "utf8");
+    assert.match(log, /timed out after 300 ms; killing process group/);
+    assert.ok(existsSync(join(dir, "var/worktrees/j3")), "the worktree survives the kill");
+    assert.equal(
+      git(repo, ["rev-parse", "--verify", "refs/heads/job/j3"]).length,
+      40,
+      "the branch survives the kill",
+    );
+
+    const childPid = Number(
+      readFileSync(join(dir, "var/log/j3.log.helper"), "utf8").trim(),
+    );
+    assert.ok(Number.isSafeInteger(childPid) && childPid > 0);
+    assert.equal(await waitUntilDead(childPid), true, "the child process group was killed");
+
+    assert.equal((await readJob(dir, "j3"))?.state, "failed");
+    assert.equal(readRuns(dir).length, 1, "a timed-out run still has a cost row");
+  });
+});

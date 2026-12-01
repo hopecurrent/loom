@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# The command line. Node 24 runs the TypeScript directly; there is no build step.
+set -euo pipefail
+exec node "$(dirname "$0")/../src/main.ts" "$@"

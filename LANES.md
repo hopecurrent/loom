@@ -1,0 +1,33 @@
+# Lanes
+
+The work in progress, in one table. A row is one line; the brief is the doc.
+A lane opens, starts and closes with a commit that changes its row
+(`work-item-file-in-repo`).
+
+| id | what it covers | whose | state | waits on | branch | doc |
+|---|---|---|---|---|---|---|
+| 0001 | scaffold, the checks, the CLI stub | session | done | — | main | `plan/issues/0001-scaffold-and-checks.md` |
+| 0002 | the cost ledger: rates, rows, report, monthly CSV | session | done | — | main | `plan/issues/0002-cost-ledger.md` |
+| 0003 | the fence rules, ported with their tests | session | done | — | main | `plan/issues/0003-port-the-fence.md` |
+| 0004 | the store and the custody transaction | flax | done | — | main | `plan/issues/0004-store-and-custody.md` |
+| 0005 | the broker CLI | session | done | 0004 | main | `plan/issues/0005-broker-cli.md` |
+| 0006 | the runner: one job, one worktree, one log | session | done | — | main | `plan/issues/0006-runner.md` |
+| 0007 | land: the pull request path, or the lock | session | done | — | main | `plan/issues/0007-land.md` |
+| 0008 | the issue gate, local | session | done | — | main | `plan/issues/0008-issue-gate.md` |
+| 0009 | the session: batch, concurrency, sentence | session | open | 0006, 0008 | — | `plan/issues/0009-session.md` |
+| 0010 | the fix loop: red to a new task | session | open | 0007, 0009 | — | `plan/issues/0010-fix-loop.md` |
+| 0011 | measure the real repository | session | open | 0006, 0007 | — | `plan/issues/0011-measure.md` |
+| 0012 | build loom with loom | session | open | 0009, 0010 | — | `plan/issues/0012-dogfood.md` |
+| 0013 | go public safely: licence, CI, code owners | session | open | 0001 | — | `plan/issues/0013-go-public-safely.md` |
+| 0014 | where a session works: a worktree, and a hook that refuses the primary one | session | done | none | main | `plan/issues/0014-where-a-session-works.md` |
+| 0015 | the bar survives the desk: a lane row closes when its branch merges, and a run's work dir stays out of both | session | done | — | main | `plan/issues/0014-where-a-session-works.md` |
+| docs-workflow | The broker and canonizer model, and the proof bar | session | done | — | main | design/exchange.md |
+
+## How to read it
+
+- **whose**: `session` means any character may take it; `owner` would mean a question
+  only the owner answers. Nothing here is the owner's.
+- **state**: `open`, `waiting`, `in progress`, `done`. A lane in `waiting` names
+  the lanes it waits on.
+- **branch**: named while in progress; `main` once merged.
+- **doc**: the brief: the seam, what to build, invariants, mechanism by tier, steps.

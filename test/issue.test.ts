@@ -1,0 +1,151 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { globSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { checkIssue, checkIssueFile, issueCommand } from "../src/issue.ts";
+
+const root = dirname(dirname(fileURLToPath(import.meta.url)));
+
+/** One complete task file: the shape `plan/PROTOCOL.md` describes. */
+const GOOD: Record<string, string> = {
+  Goal: "A session can start from this file.",
+  "Definition of done": "- [ ] one observable outcome",
+  Verification: "`./checks` runs the parser against five fixtures",
+  "Non-goals": "- no model judgement",
+  "Surface delta": "new: `src/issue.ts`, `test/issue.test.ts`; changed: `checks`",
+  Size: "S",
+};
+
+function brief(sections: Record<string, string>): string {
+  const body = Object.entries(sections)
+    .map(([heading, text]) => `## ${heading}\n\n${text}`)
+    .join("\n\n");
+  return `# Task: a fixture\n\n${body}\n`;
+}
+
+function without(...headings: string[]): string {
+  const sections = { ...GOOD };
+  for (const heading of headings) delete sections[heading];
+  return brief(sections);
+}
+
+test("a complete brief passes", () => {
+  const report = checkIssue(brief(GOOD));
+  assert.equal(report.ok, true);
+  assert.deepEqual(report.missing, []);
+  assert.deepEqual(report.invalid, []);
+});
+
+test("the protocol's Goal shape passes without a Size heading", () => {
+  const sections = { ...GOOD };
+  delete sections.Size;
+  const report = checkIssue(brief(sections));
+  assert.equal(report.ok, true);
+  assert.equal(report.sections.Goal, GOOD.Goal);
+});
+
+test("four incomplete briefs are refused, one section each", () => {
+  const cases = [
+    ["Definition of done", "Definition of done"],
+    ["Verification", "Verification"],
+    ["Non-goals", "Non-goals"],
+    ["Surface delta", "Surface delta"],
+  ] as const;
+  for (const [heading, named] of cases) {
+    const report = checkIssue(without(heading));
+    assert.equal(report.ok, false, `${heading} should be refused`);
+    assert.deepEqual(report.missing, [named]);
+    assert.match(report.problems.join("\n"), new RegExp(named));
+  }
+});
+
+test("every missing section is named, not just the first", () => {
+  const report = checkIssue(without("Definition of done", "Non-goals"));
+  assert.equal(report.ok, false);
+  assert.deepEqual(report.missing, ["Definition of done", "Non-goals"]);
+  assert.match(report.problems.join("\n"), /Definition of done[\s\S]*Non-goals/);
+});
+
+test("a size is required when Goal is not the fifth heading", () => {
+  const sections = { ...GOOD };
+  delete sections.Goal;
+  delete sections.Size;
+  const report = checkIssue(brief(sections));
+  assert.equal(report.ok, false);
+  assert.deepEqual(report.missing, ["Size"]);
+});
+
+test("an empty verification is refused", () => {
+  const report = checkIssue(brief({ ...GOOD, Verification: "   \n\n" }));
+  assert.equal(report.ok, false);
+  assert.ok(report.missing.includes("Verification"));
+  assert.match(report.problems.join("\n"), /Verification/);
+});
+
+test('a verification that says only "tests pass" is refused', () => {
+  for (const text of ["tests pass", "Tests pass.", "the tests pass", "`tests pass`", "- [x] tests pass"]) {
+    const report = checkIssue(brief({ ...GOOD, Verification: text }));
+    assert.equal(report.ok, false, text);
+    assert.deepEqual(report.invalid, ["Verification"]);
+    assert.match(report.problems.join("\n"), /tests pass/);
+  }
+});
+
+test("a verification that says what runs is accepted", () => {
+  const report = checkIssue(
+    brief({ ...GOOD, Verification: "`./checks` runs the suite, and the fixture missing a section fails" }),
+  );
+  assert.equal(report.ok, true);
+});
+
+test("the plan's own task files pass", () => {
+  const files = globSync(join(root, "plan/issues/*.md")).sort();
+  assert.ok(files.length > 0);
+  for (const file of files) {
+    const report = checkIssueFile(file);
+    assert.equal(report.ok, true, `${file}: ${report.problems.join("; ")}`);
+  }
+});
+
+test("the command names the file and every missing section, and exits 1", () => {
+  const dir = mkdtempSync(join(tmpdir(), "loom-issue-"));
+  try {
+    const good = join(dir, "good.md");
+    const bad = join(dir, "bad.md");
+    writeFileSync(good, brief(GOOD));
+    writeFileSync(bad, without("Definition of done", "Non-goals"));
+
+    const out: string[] = [];
+    const err: string[] = [];
+    const status = issueCommand(["check", good, bad], {
+      out: (line) => out.push(line),
+      err: (line) => err.push(line),
+    });
+
+    assert.equal(status, 1);
+    assert.match(out.join("\n"), /ok .*good\.md/);
+    assert.match(err.join("\n"), /bad\.md: .*Definition of done.*Non-goals/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the real command line refuses a bad task file with exit 1", () => {
+  const dir = mkdtempSync(join(tmpdir(), "loom-issue-cli-"));
+  try {
+    const bad = join(dir, "bad.md");
+    writeFileSync(bad, without("Verification"));
+    const ran = spawnSync(process.execPath, [join(root, "src/main.ts"), "issue", "check", bad], {
+      encoding: "utf8",
+      cwd: root,
+    });
+    assert.equal(ran.status, 1);
+    assert.match(ran.stderr, /missing Verification/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

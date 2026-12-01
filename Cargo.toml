@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = ["crates/loom-core", "crates/loom-store", "crates/loom"]
+
+[workspace.package]
+edition = "2021"
+rust-version = "1.85"
+license = "proprietary"
+
+[workspace.dependencies]
+loom-core = { path = "crates/loom-core" }
+loom-store = { path = "crates/loom-store" }
