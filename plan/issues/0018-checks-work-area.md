@@ -48,15 +48,19 @@ The decision here accepts those costs, and the container is the environment.
 
 ## What to build
 
-- `scripts/checks-container.sh <tree>` starts a pinned Linux image with Node 24,
-  git, python3, and bash. It copies the tree into the container, passes the main
+- `scripts/checks-container.sh <tree> [spec]` starts a pinned Linux image with
+  Node 24, git, python3, and bash. It copies the tree and the spec into the
+  container at `/work` and `/spec`, sets `SPEC=/spec`, passes the main
   checkout's `.sanitize` as `SANITIZE_TERMS` when present, runs `npm ci` and
-  `./checks`, and exits with the result. No bind mount of the desk.
+  `./checks` in `/work`, and exits with the result. The default spec is the main
+  checkout's `spec/`. No bind mount of the desk.
+- `scripts/checks.Dockerfile` pins the image by digest. The script builds it
+  when the image is missing.
 - `scripts/work-area.sh [ref]` clones the repository outside the desk, clones
   the spec into `spec/`, and runs `checks-container.sh` on that clone. It prints
   the path and removes it after a pass. `--keep` keeps it.
-- `.loom/checks` runs `checks-container.sh .`, so land and the local work area
-  use one environment.
+- `.loom/checks` runs `checks-container.sh . <main>/spec`, so land tests the
+  merged tree in the same image and the spec travels with it.
 - `act -j checks` runs the workflow itself for parity when the operator supplies
   a token that can read the spec.
 
@@ -73,9 +77,9 @@ The decision here accepts those costs, and the container is the environment.
 With a container runtime installed, `./scripts/work-area.sh HEAD` exits 0 on
 `main`, prints one path outside the repository, and leaves the desk's
 `git status --porcelain` empty. A branch with a failing test makes it exit
-non-zero and the output names the test. `loom land` runs `.loom/checks` through
-the same container and lands a green branch. `act -j checks` gives the same
-verdict on the same commit.
+non-zero and the output names the test. `loom land` on a green branch runs
+`.loom/checks` in the same container and lands it. `act -j checks` gives the
+same verdict on the same commit.
 
 ## Verification
 
@@ -84,6 +88,8 @@ verdict on the same commit.
 A scratch branch with a failing `test/zzz.test.ts` makes it exit 1 and the log
 names `planted red`.
 `docker image inspect` shows the pinned digest.
+`./scripts/checks-container.sh <clone> <spec>` exits 0, and the same tree with a
+failing test exits 1.
 `act -j checks` exits with the same status as `./checks`.
 
 ## Non-goals
@@ -96,8 +102,8 @@ names `planted red`.
 
 ## Surface delta
 
-new: `scripts/checks-container.sh`, `scripts/work-area.sh`,
-`test/work-area.test.ts`
+new: `scripts/checks-container.sh`, `scripts/checks.Dockerfile`,
+`scripts/work-area.sh`, `test/work-area.test.ts`
 changed: `.loom/checks`, `.githooks/pre-commit`, `.githooks/pre-push`
 
 ## Size

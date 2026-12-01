@@ -17,7 +17,7 @@ A lane opens, starts and closes with a commit that changes its row
 | 0009 | the session: batch, concurrency, sentence | session | done | — | main | `plan/issues/0009-session.md` |
 | 0010 | the fix loop: red to a new task | session | done | — | main | `plan/issues/0010-fix-loop.md` |
 | 0017 | wire the fix loop into the run and land path | session | done | — | main | `plan/issues/0017-wire-the-fix-loop.md` |
-| 0018 | a work area for the checks: a clone with the spec inside | session | open | — | — | `plan/issues/0018-checks-work-area.md` |
+| 0018 | a work area for the checks: a clone with the spec inside | session | in progress | — | work/0018-checks-work-area | `plan/issues/0018-checks-work-area.md` |
 | 0019 | the land step: a session lands its green branches, one at a time | session | done | — | main | `plan/issues/0019-the-land-step.md` |
 | 0020 | no credentials in the workspace: a run cannot reach the remote | session | done | — | main | `plan/issues/0020-no-credentials.md` |
 | 0011 | measure the real repository | session | open | 0006, 0007 | — | `plan/issues/0011-measure.md` |
