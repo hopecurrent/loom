@@ -20,12 +20,12 @@ A lane opens, starts and closes with a commit that changes its row
 | 0018 | a work area for the checks: a clone with the spec inside | session | done | — | main | `plan/issues/0018-checks-work-area.md` |
 | 0019 | the land step: a session lands its green branches, one at a time | session | done | — | main | `plan/issues/0019-the-land-step.md` |
 | 0020 | no credentials in the workspace: a run cannot reach the remote | session | done | — | main | `plan/issues/0020-no-credentials.md` |
-| 0011 | measure the real repository | session | open | 0006, 0007 | — | `plan/issues/0011-measure.md` |
+| 0011 | measure the real repository | session | open | — | — | `plan/issues/0011-measure.md` |
 | 0012 | build loom with loom | session | waiting | 0011 | — | `plan/issues/0012-dogfood.md` |
 | 0013 | the licence copy and the org settings | owner | open | — | — | `plan/issues/0013-go-public-safely.md` |
 | 0021 | the vendor pages leave the tree and the notes cite their URLs | session | done | — | main | `plan/issues/0021-the-public-tree.md` |
 | 0022 | push protection and the pre-push sanitizer own the secret scan | session | done | — | main | `plan/issues/0022-the-secret-scan-is-not-ours.md` |
-| 0023 | the ledger row carries the usage the child reports | session | in progress | — | work/0023-the-row-carries-what-it-cost | `plan/issues/0023-the-row-carries-what-it-cost.md` |
+| 0023 | the ledger row carries what the run reported it cost | session | done | — | main | `plan/issues/0023-the-row-carries-what-it-cost.md` |
 | 0014 | where a session works: a worktree, and a hook that refuses the primary one | session | done | none | main | `plan/issues/0014-where-a-session-works.md` |
 | 0015 | the bar survives the desk: a lane row closes when its branch merges, and a run's work dir stays out of both | session | done | — | main | `plan/issues/0014-where-a-session-works.md` |
 | docs-workflow | The broker and canonizer model, and the proof bar | session | done | — | main | design/exchange.md |

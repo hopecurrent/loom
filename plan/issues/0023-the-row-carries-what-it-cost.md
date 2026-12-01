@@ -26,7 +26,7 @@ the child the runner spawns → the one ledger row that records what it cost
   created empty before the child starts and removed when a retry starts, holding
   one JSON object per line in the shape `pi --json` emits
 - an absent or empty report writes the row loom writes today, plus one line in
-  `var/log/<id>.log`: `loom: usage: the child reported none`, so a zero row
+  `var/log/<id>.log`: `loom: usage: the run reported none`, so a zero row
   reads as "nobody reported", not as "the run was free"
 - `deploy/run-job.sh` posts the same field with the result once the HTTP door
   exists. This item does not build the door, and the local adapter's convention
@@ -66,7 +66,7 @@ the child the runner spawns → the one ledger row that records what it cost
 A run whose child writes two usage lines produces one row whose token counts are
 the sum and whose model is the one the file named.
 A run whose child writes no usage produces one row with zero counts and a log
-line that says the child reported none.
+line that says the run reported none.
 `./bin/loom cost report` prices that row from the rates table, and needs no second
 row or edit.
 
