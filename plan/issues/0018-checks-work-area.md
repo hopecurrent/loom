@@ -61,8 +61,6 @@ The decision here accepts those costs, and the container is the environment.
   the path and removes it after a pass. `--keep` keeps it.
 - `.loom/checks` runs `checks-container.sh . <main>/spec`, so land tests the
   merged tree in the same image and the spec travels with it.
-- `act -j checks` runs the workflow itself for parity when the operator supplies
-  a token that can read the spec.
 
 ## Invariants
 
@@ -90,7 +88,6 @@ names `planted red`.
 `docker image inspect` shows the pinned digest.
 `./scripts/checks-container.sh <clone> <spec>` exits 0, and the same tree with a
 failing test exits 1.
-`act -j checks` exits with the same status as `./checks`.
 
 ## Non-goals
 
