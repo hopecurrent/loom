@@ -5,6 +5,7 @@ import { costCommand } from "./cost.ts";
 import { issueCommand } from "./issue.ts";
 import { landCommand } from "./land.ts";
 import { runnerCommand } from "./runner.ts";
+import { sessionCommand } from "./session.ts";
 import { DEFAULT_DB, Store } from "./store.ts";
 
 const argv = process.argv.slice(2);
@@ -35,6 +36,11 @@ if (argv[0] === "land") {
 
 // `run` claims one job, runs one agent in one worktree, and reports it.
 if (argv[0] === "run") process.exit(await runnerCommand(argv.slice(1)));
+
+// `session` enqueues a batch, runs it under a concurrency, and says one sentence.
+if (argv[0] === "session") {
+  process.exit(await sessionCommand(argv.slice(1), { now: () => Date.now() }));
+}
 
 if (argv[0] === "version" || argv[0] === "--version") {
   console.log(`loom ${VERSION}`);

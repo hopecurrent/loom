@@ -17,6 +17,7 @@ export const USAGE = `usage: loom <command>
   leases
   events  [--after=N]
   run     [--worker=NAME] [--ttl=MS] [--timeout=MS] [--project=NAME] [--session=ID]
+  session start --issues=a,b,c [--concurrency=N] [--deadline=4h] | show ID
   cost    add|report|export …   (see: loom cost --help)
   issue   check FILE…          (the sections a task file must state)
   version`;
