@@ -22,7 +22,7 @@ A lane opens, starts and closes with a commit that changes its row
 | 0020 | no credentials in the workspace: a run cannot reach the remote | session | done | — | main | `plan/issues/0020-no-credentials.md` |
 | 0011 | measure the real repository | session | open | 0006, 0007 | — | `plan/issues/0011-measure.md` |
 | 0012 | build loom with loom | session | open | 0009, 0010 | — | `plan/issues/0012-dogfood.md` |
-| 0013 | publish: the licence decision and the org's settings | owner | waiting | 0021, 0022 | — | `plan/issues/0013-go-public-safely.md` |
+| 0013 | publish: the licence copy and the org's settings | owner | waiting | 0021, 0022 | — | `plan/issues/0013-go-public-safely.md` |
 | 0021 | the public tree: the vendor pages leave and the notes cite their URLs | session | in progress | — | work/0021-the-public-tree | `plan/issues/0021-the-public-tree.md` |
 | 0022 | the secret scan is not ours: push protection and the pre-push sanitizer own it | session | in progress | — | work/0022-the-secret-scan-is-not-ours | `plan/issues/0022-the-secret-scan-is-not-ours.md` |
 | 0014 | where a session works: a worktree, and a hook that refuses the primary one | session | done | none | main | `plan/issues/0014-where-a-session-works.md` |
