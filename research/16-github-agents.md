@@ -49,10 +49,10 @@ Two corrections to the sketch:
 The strong rule is a real GitHub feature: in a ruleset you can require a status
 check **from a specific app** — "any person or integration with write permissions
 can set the state of any status check, but you can select an app as the expected
-source of status updates" (`../references/gh-rulesets-2026-11-29.txt`). Pair it
+source of status updates" (https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets). Pair it
 with a code-owner requirement on `.github/workflows/**` and "dismiss stale
 approvals", and a policy change needs the owner, while everything else does not
-(`../references/gh-protected-branches-2026-11-29.txt`).
+(https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches).
 
 That is the same idea as reading the bar from `main`: **the checks that judge a
 change must not be supplied by the change.**
@@ -123,10 +123,10 @@ repository it is bundled with the expensive one:**
 
 - GitHub merge queue: "available in any public repository owned by an
   organization, or in **private repositories owned by organizations using GitHub
-  Enterprise Cloud**" (`../references/gh-merge-queue-2026-11-29.txt`). A private
+  Enterprise Cloud**" (https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue). A private
   repo on Team or Free does not have it.
 - GitLab merge trains: **Premium** tier
-  (`../references/gitlab-merge-trains-2026-11-29.txt`).
+  (https://docs.gitlab.com/ci/pipelines/merge_trains/).
 - Mergify, Graphite, Aviator: GitHub-only, per-seat, and still need the repo on
   GitHub.
 - Zuul: free, and a system to operate.
@@ -170,7 +170,7 @@ jobs:
 
 **2. A runner process on the box**, registered against the repo or the org with
 a token, tagged `self-hosted,linux,x64`
-(`../references/gh-self-hosted-2026-11-29.txt`). One job per runner with `--ephemeral`,
+(https://docs.github.com/en/actions/concepts/runners/self-hosted-runners). One job per runner with `--ephemeral`,
 started fresh per job, so a job cannot see the previous one's files. It is the
 same binary for every job; the isolation comes from the container it runs in
 (`--cpus`, `--memory`, a volume for `/srv/work`).
@@ -199,7 +199,7 @@ minute cost is zero; the compute is the box you already have.
 Instead of the workflow, your own binary can be the check provider:
 
 - GitHub pushes a temporary `gh-readonly-queue/{base}/pr-…` branch for each merge
-  group (`../references/gh-merge-queue-2026-11-29.txt`);
+  group (https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue);
 - `loom gate` watches those refs (or receives the webhook), merges and runs the
   bar **from `main`**, and posts a check run under its own App identity;
 - the branch ruleset requires that check from that App.
@@ -218,7 +218,7 @@ executes the steps locally, streams the log back, and reports the result. That
 is why a box behind Tailscale or NAT can run it with no firewall change.
 `--ephemeral` makes the runner take one job and deregister, so the next job gets
 a fresh process and a fresh workspace
-(`../references/gh-self-hosted-add-2026-11-29.txt`).
+(https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners).
 
 ## Forks, and why a public repo is different
 
@@ -231,7 +231,7 @@ repository. GitHub treats it as less trusted:
 - runs from first-time contributors need a maintainer's approval before they
   start, and an approval request expires after 30 days;
 - an approval to run is not an approval to merge — the checks still have to pass
-  (`../references/gh-fork-approval-2026-11-29.txt`).
+  (https://docs.github.com/en/actions/managing-workflow-runs/approving-workflow-runs-from-public-forks).
 
 The consequence is blunt: **a self-hosted runner attached to a public repository
 can be made to execute a stranger's code on your machine** unless approval is
@@ -270,7 +270,7 @@ group's `head_sha`, because that is what the queue reads. Two consequences:
 
 - the check run API is **GitHub Apps only** — `POST …/check-runs` is not
   available to OAuth apps or user tokens
-  (`../references/gh-checks-api-2026-11-29.txt`);
+  (https://docs.github.com/en/rest/checks/runs);
 - the ruleset must require that check **from that App**, or an agent's PR can
   post a status with the same name from the Actions app and satisfy it.
 
@@ -284,7 +284,7 @@ repository), with the minimum permissions: `checks: write`, `contents: read`,
 with its private key (WebCrypto in a Worker can do this), exchanging it for a
 one-hour installation token. Only a GitHub App can create check runs —
 `POST /repos/{owner}/{repo}/check-runs` is closed to OAuth apps and user tokens
-(`../references/gh-checks-api-2026-11-29.txt`).
+(https://docs.github.com/en/rest/checks/runs).
 
 **2. A handler that owns one lifecycle.** A check run is a row attached to a
 commit SHA, with a name, a status and a conclusion:
@@ -334,7 +334,7 @@ configured query: it retests them when they meet the criteria, batches several
 into one tested set, ensures each is tested against the current base, keeps a
 GitHub status context saying what is missing, and merges when the batch is green.
 It was written in 2017 to replace `mungegithub`'s Submit Queue, and it runs one
-instance for dozens of repositories (`../references/prow-tide-md-2026-11-29.txt`).
+instance for dozens of repositories (https://raw.githubusercontent.com/kubernetes-sigs/prow/main/site/content/en/docs/components/core/tide/_index.md).
 
 It matters here because Tide is the reference implementation of exactly the shape
 above — **the queue is GitHub's, the checker is yours** — and it is open source
@@ -358,8 +358,8 @@ And the price flips with visibility: standard runners are **free and unlimited o
 public repositories**; on private ones they draw from included compute and are
 then billed per minute.
 
-(`../references/gh-hosted-runners-2026-11-29.txt`,
-`../references/gh-limits-2026-11-29.txt`, `../references/gh-cache-2026-11-29.txt`)
+(https://docs.github.com/en/actions/reference/runners/github-hosted-runners,
+https://docs.github.com/en/actions/reference/limits, https://docs.github.com/en/actions/reference/workflows-and-actions/dependency-caching)
 
 What it can do: Docker and service containers, a job matrix up to 256 jobs,
 concurrency groups, OIDC tokens to a cloud, secrets, artifacts, and a cache
@@ -380,7 +380,7 @@ What it cannot do, and these are the limits that matter here:
 
 **Larger runners** remove the CPU/RAM/disk ceiling at a higher per-minute rate:
 configurable vCPU and disk, custom images, static IPs, runner groups,
-autoscaling, and GPU options (`../references/gh-larger-runners-2026-11-29.txt`).
+autoscaling, and GPU options (https://docs.github.com/en/actions/concepts/runners/larger-runners).
 Pricing is per-minute and size-dependent, so check the calculator rather than
 carry a number.
 

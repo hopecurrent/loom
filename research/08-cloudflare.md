@@ -39,8 +39,8 @@ Two things under one name, both reached from a Worker:
 
 | piece | what it is | source |
 |---|---|---|
-| **Containers** | a Linux microVM with its own kernel and network, an image you provide, `exec`, streaming output, background processes, snapshots (beta), R2 mounts | `../references/cf-containers-2026-11-29.txt`, `../references/cf-containers-limits-2026-11-29.txt` |
-| **Sandboxes** | a Durable Object that owns one container and one workspace, addressed by name, with an inactivity timeout, snapshots and R2 mounts | `../references/cf-sandbox-2026-11-29.txt`, `../references/cf-sandbox-lifetime-2026-11-29.txt` |
+| **Containers** | a Linux microVM with its own kernel and network, an image you provide, `exec`, streaming output, background processes, snapshots (beta), R2 mounts | https://developers.cloudflare.com/containers/, https://developers.cloudflare.com/containers/platform-details/limits/ |
+| **Sandboxes** | a Durable Object that owns one container and one workspace, addressed by name, with an inactivity timeout, snapshots, and R2 mounts | https://developers.cloudflare.com/sandbox/, https://developers.cloudflare.com/sandbox/concepts/lifetime/ |
 
 The property that matters for trust: **each instance is a microVM with its own
 kernel**, not a shared-kernel container. That is the isolation level
@@ -54,7 +54,7 @@ Also in the box, and directly useful:
   than today's `--env-file` API key in the worker container.
 - **The agent can be Pi.** There is a first-party guide that runs
   `@earendil-works/pi-coding-agent` in a sandbox with a model from AI Gateway
-  (`../references/cf-sandbox-pi-2026-11-29.txt`).
+  (https://developers.cloudflare.com/sandbox/coding-agents/pi/).
 - **Egress is a per-sandbox allowlist** (`enableInternet: false`, outbound
   rules), which is `ISO-network` as a first-class feature.
 
@@ -88,7 +88,7 @@ not equally expensive:
 
 ## The bill
 
-Rates, from `../references/cf-containers-pricing-2026-11-29.txt`. Workers Paid
+Rates, from https://developers.cloudflare.com/containers/pricing/. Workers Paid
 is $5/month and includes 25 GiB-hours of memory, 375 vCPU-minutes, and 200
 GB-hours of disk.
 
@@ -106,7 +106,7 @@ are not.
 
 The consequence, in one line: **an idle instance is still billed**, and the
 agent's thinking time is exactly that
-(`../references/cf-sandbox-lifetime-2026-11-29.txt`). At 12 GiB, 20 minutes of
+(https://developers.cloudflare.com/sandbox/concepts/lifetime/). At 12 GiB, 20 minutes of
 waiting is $0.036; at 100 tasks a day that is $108/month of RAM for a model to
 think.
 
@@ -212,24 +212,24 @@ Two things that table does not show:
 
 ## Sources for this note
 
-- `../references/cf-sandbox-2026-11-29.txt` — the two sandbox environments
-- `../references/cf-sandbox-containers-2026-11-29.txt` — processes, isolation,
+- https://developers.cloudflare.com/sandbox/: the two sandbox environments
+- https://developers.cloudflare.com/sandbox/sdk/concepts/containers/index.md: processes, isolation,
   the "cannot load kernel modules" limit
-- `../references/cf-sandbox-dockerfile-2026-11-29.txt` — base images and what an
+- https://developers.cloudflare.com/sandbox/sdk/configuration/dockerfile/index.md: base images and what an
   image may install
-- `../references/cf-sandbox-limits-2026-11-29.txt` — subrequest limits, RPC
+- https://developers.cloudflare.com/sandbox/platform/limits/ — subrequest limits, RPC
   transport
-- `../references/cf-sandbox-lifetime-2026-11-29.txt` — inactivity, snapshots,
+- https://developers.cloudflare.com/sandbox/concepts/lifetime/ — inactivity, snapshots,
   mounted buckets
-- `../references/cf-containers-2026-11-29.txt`,
-  `../references/cf-containers-limits-2026-11-29.txt`,
-  `../references/cf-containers-pricing-2026-11-29.txt`,
-  `../references/cf-containers-faq-2026-11-29.txt` — instance types, rates,
+- https://developers.cloudflare.com/containers/,
+  https://developers.cloudflare.com/containers/platform-details/limits/,
+  https://developers.cloudflare.com/containers/pricing/,
+  https://developers.cloudflare.com/containers/faq/index.md: instance types, rates,
   cold starts, ephemeral disk
-- `../references/cf-do-pricing-2026-11-29.txt` — the Durable Object side
-- `../references/cf-docker-in-docker-2026-11-29.txt` — Docker inside a sandbox
-- `../references/cf-coding-agents-2026-11-29.txt`,
-  `../references/cf-sandbox-pi-2026-11-29.txt` — Pi and the vendor-run loops
+- https://developers.cloudflare.com/durable-objects/platform/pricing/: the Durable Object side
+- https://developers.cloudflare.com/sandbox/guides/docker-in-docker/ (Docker inside a sandbox)
+- https://developers.cloudflare.com/sandbox/coding-agents/,
+  https://developers.cloudflare.com/sandbox/coding-agents/pi/ (Pi and the vendor-run loops)
 
 ## What to measure before deciding
 

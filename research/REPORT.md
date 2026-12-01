@@ -218,10 +218,10 @@ Full note: `09-sessions.md`.
 | container build services / managed runners | Depot, Namespace, Blacksmith, Docker Build Cloud | **gate only** — they run a CI job, not an agent's 40 minutes |
 | sandbox / VM per task | Cloudflare, Fly, Modal, E2B, Daytona, CodeSandbox | **yes** — this is the worker unit |
 
-Sources: `../references/buildbuddy-pricing-2026-11-29.txt`,
-`../references/depot-pricing-2026-11-29.txt`,
-`../references/blacksmith-pricing-2026-11-29.txt`,
-`../references/dagger-pricing-2026-11-29.txt`.
+Sources: https://www.buildbuddy.io/pricing/,
+https://depot.dev/pricing,
+https://www.blacksmith.sh/pricing,
+https://dagger.io/pricing.
 
 ### The sandbox platforms
 

@@ -27,11 +27,11 @@ cheaper axis and the product is the convenience.
 | **OpenHands Agent Canvas** | self-hosted control centre: runs OpenHands, Claude Code, Codex, Gemini, **Pi**, OpenCode or any ACP agent, locally, in Docker, on a VM | free (open source); you pay for the machine and the model | your machine | a lease/fence model, a merged-tree gate, a landing record |
 | **Claude Code / Codex / Pi** | the agent loop itself, run against a checkout | subscription or metered tokens (`05-model-cost.md`) | one session each | everything about machines and custody |
 
-Sources: `../references/gh-copilot-plans-2026-11-29.txt`,
-`../references/copilot-coding-agent-2026-11-29.txt`,
-`../references/cursor-pricing-2026-11-29.txt`,
-`../references/devin-pricing-2026-11-29.txt`,
-`../references/openhands-2026-11-29.txt`.
+Sources: https://docs.github.com/en/copilot/get-started/plans,
+https://docs.github.com/en/copilot/concepts/agents/coding-agent/about-coding-agent,
+https://cursor.com/pricing,
+https://devin.ai/pricing,
+https://raw.githubusercontent.com/All-Hands-AI/OpenHands/main/README.md.
 
 Two details from the GitHub page that are worth stealing rather than
 reinventing:

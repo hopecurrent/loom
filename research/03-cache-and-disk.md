@@ -31,8 +31,8 @@ that change how you size things:
   with backfill). A bucket is what makes the *laptop* and the *box* share
   work; it is not what makes one worker fast.
 
-Sources: `../references/sccache-2026-11-29.txt`,
-`../references/sccache-dist-2026-11-29.txt`.
+Sources: https://raw.githubusercontent.com/mozilla/sccache/main/README.md,
+https://raw.githubusercontent.com/mozilla/sccache/main/docs/Distributed.md.
 
 ## What the shared bucket costs
 
@@ -43,8 +43,8 @@ Sources: `../references/sccache-2026-11-29.txt`,
 | writes | $4.50 per million (Class A) | free |
 | egress | free | free up to 3x stored |
 
-Sources: `../references/r2-pricing-2026-11-29.txt`,
-`../references/b2-pricing-2026-11-29.txt`.
+Sources: https://developers.cloudflare.com/r2/pricing/,
+https://www.backblaze.com/cloud-storage/pricing.
 
 A working estimate for this fleet:
 

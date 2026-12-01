@@ -41,11 +41,11 @@ mutation testing off the per-candidate path cuts per-tree verification load
 | Hetzner auction | 8–12c class | 64 GB | 2× SSD | ~30–45 | ~6–8 | **unverified**: the page is JS-only; stock varies |
 | OVH Advance | 6–24c | 32 GB–1 TB | 2–8 disks | from 136 | — | out of budget |
 
-Sources: `../references/netcup-root-2026-11-29.txt`,
-`../references/hetzner-ax-2026-11-29.txt`,
-`../references/hetzner-auction-2026-11-29.txt`,
-`../references/hetzner-cloud-2026-11-29.txt`,
-`../references/ovh-baremetal-2026-11-29.txt`.
+Sources: https://www.netcup.com/en/server/root-server,
+https://www.hetzner.com/dedicated-rootserver/matrix-ax/,
+https://www.hetzner.com/sb/,
+https://www.hetzner.com/cloud/,
+https://www.ovhcloud.com/en/bare-metal/.
 
 Two things to notice in that table:
 
@@ -75,11 +75,11 @@ AX42's €49 setup fee is not in its monthly figure.
 | E2B | $0.000014/vCPU/s + $0.0000045/GiB/s | $0.05 + RAM | Pro $150/mo |
 | Modal | $0.0000131/core/s + $0.00000222/GiB/s | $0.047 + RAM | $30/mo free credit |
 
-Sources: `../references/gha-billing-2026-11-29.txt`,
-`../references/depot-pricing-2026-11-29.txt`,
-`../references/namespace-pricing-2026-11-29.txt`,
-`../references/e2b-pricing-2026-11-29.txt`,
-`../references/modal-pricing-2026-11-29.txt`.
+Sources: https://docs.github.com/en/billing/concepts/product-billing/github-actions,
+https://depot.dev/pricing,
+https://namespace.so/pricing,
+https://e2b.dev/pricing,
+https://modal.com/pricing.
 
 Per core-hour, Namespace, E2B and Modal look *cheap* next to GHA and Depot.
 They are not, once RAM and the idle problem are priced in:
@@ -138,11 +138,11 @@ started on demand and parked afterwards.
 | **Hetzner Cloud** (shared from €5.49, dedicated vCPU from €36.99/mo) | yes, capped at the monthly price | delete the server; **powering it off still bills** | with a **snapshot** (billed per GB-month) or a **volume** (hourly, monthly cap, attached to one server) | ~1 minute, API |
 | **Cloudflare** (`08-cloudflare.md`) | per 10 seconds | sleep; disk is ephemeral unless snapshotted | snapshot (20 GB, beta) or R2 | 1–3 s |
 
-Sources: `../references/hetzner-ax-2026-11-29.txt`,
-`../references/hetzner-billing-2026-11-29.txt`,
-`../references/hetzner-volumes-2026-11-29.txt`,
-`../references/hetzner-block-storage-2026-11-29.txt`,
-`../references/cf-containers-faq-2026-11-29.txt`.
+Sources: https://www.hetzner.com/dedicated-rootserver/matrix-ax/,
+https://docs.hetzner.com/cloud/billing/faq/,
+https://docs.hetzner.com/cloud/volumes/overview,
+https://www.hetzner.com/cloud/block-storage/,
+https://developers.cloudflare.com/containers/faq/index.md.
 
 Two details that decide the session workflow:
 
