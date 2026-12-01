@@ -7,9 +7,11 @@
  * environment, captures stdout and stderr in `var/log/<id>.log`, and reports the
  * exit code as the outcome. A timeout kills the child's whole process group.
  *
- * The child reports its own usage: one JSON object per line in the file named by
- * `LOOM_USAGE_FILE`. The runner sums the lines into the run's one ledger row and
- * prices nothing; the ledger's rates table prices.
+ * This file also holds the local adapter: it decides how to run the agent, so it
+ * is the only place that knows what the child's command line, environment, log
+ * and usage report look like. The use case above it receives an `AgentResult`
+ * and records what it says. Loom never learns what the harness is
+ * (`design/needs.md`).
  *
  * The runner records; it does not judge. A zero exit is `succeeded` because the
  * agent said so, not because the work is good. The gate decides that later.
@@ -51,7 +53,12 @@ export const DEFAULT_LOG_DIR = "var/log";
 /** One home per run, named by job id. It is created empty and holds no keys. */
 export const DEFAULT_HOME_DIR = "var/homes";
 
-/** One usage file per run, named by job id. The child writes it; the runner reads it once. */
+/**
+ * Where the local adapter keeps the report it asks the child for: beside the
+ * logs, named by job id. This convention belongs to this adapter. Another
+ * adapter supplies `AgentResult.usage` its own way, and nothing above the
+ * adapter knows a file exists.
+ */
 export const DEFAULT_USAGE_DIR = "var/usage";
 
 /** A run that has not finished by now is killed, process group and all. */
@@ -96,6 +103,10 @@ export interface AgentResult {
   signal: NodeJS.Signals | null;
   timedOut: boolean;
   elapsedMs: number;
+  /** What the agent reported it used, when it reported. The adapter reads it. */
+  usage?: Usage;
+  /** Whatever the adapter could not use, for the log. */
+  usageNotes?: string[];
 }
 
 export interface PreparedWorktree {
@@ -435,6 +446,16 @@ export function runAgent(options: AgentOptions): Promise<AgentResult> {
   const now = options.now ?? Date.now;
   const started = now();
   const logFd = openSync(options.logPath, "a");
+  // The local adapter's own bookkeeping: a fresh, empty report each attempt, so
+  // a retry never inherits an earlier attempt's numbers.
+  const usagePath = join(dirname(dirname(options.logPath)), DEFAULT_USAGE_DIR, `${basename(options.logPath, ".log")}.jsonl`);
+  rmSync(usagePath, { force: true });
+  mkdirSync(dirname(usagePath), { recursive: true });
+  writeFileSync(usagePath, "");
+  const readReport = (): Pick<AgentResult, "usage" | "usageNotes"> => {
+    const reported = readUsage(usagePath);
+    return { usage: reported.usage, usageNotes: reported.notes };
+  };
   // AGENT_CMD is trusted configuration; the three arguments are the runner's
   // and are quoted, so a job id or path cannot become shell syntax.
   const commandLine = [
@@ -449,7 +470,7 @@ export function runAgent(options: AgentOptions): Promise<AgentResult> {
     try {
       child = spawn(commandLine, [], {
         cwd: options.worktree,
-        env: options.env,
+        env: { ...options.env, LOOM_USAGE_FILE: usagePath },
         detached: true,
         shell: true,
         stdio: ["ignore", logFd, logFd],
@@ -457,7 +478,13 @@ export function runAgent(options: AgentOptions): Promise<AgentResult> {
     } catch (error) {
       closeSync(logFd);
       appendLog(options.logPath, `loom: could not spawn AGENT_CMD: ${String(error)}`);
-      settle({ exitCode: null, signal: null, timedOut: false, elapsedMs: now() - started });
+      settle({
+        exitCode: null,
+        signal: null,
+        timedOut: false,
+        elapsedMs: now() - started,
+        ...readReport(),
+      });
       return;
     }
 
@@ -470,7 +497,13 @@ export function runAgent(options: AgentOptions): Promise<AgentResult> {
       done = true;
       if (timer !== undefined) clearTimeout(timer);
       closeSync(logFd);
-      settle({ exitCode: code, signal, timedOut, elapsedMs: now() - started });
+      settle({
+        exitCode: code,
+        signal,
+        timedOut,
+        elapsedMs: now() - started,
+        ...readReport(),
+      });
     };
 
     child.once("error", (error) => {
@@ -620,7 +653,6 @@ export async function runJob(
   appendLog(logPath, `loom: run ${job.id} fence ${lease.fence} worker ${lease.worker}`);
   appendLog(logPath, `loom: base ${job.base} repo ${job.repo} task ${job.task}`);
 
-  const usagePath = resolve(cwd, DEFAULT_USAGE_DIR, `${id}.jsonl`);
   let prepared: PreparedWorktree | undefined;
   let agent: AgentResult = {
     exitCode: null,
@@ -650,13 +682,7 @@ export async function runJob(
     rmSync(home, { recursive: true, force: true });
     mkdirSync(home, { recursive: true });
 
-    // Per run, and empty: a retried job does not inherit an earlier attempt's usage.
-    rmSync(usagePath, { force: true });
-    mkdirSync(dirname(usagePath), { recursive: true });
-    writeFileSync(usagePath, "");
-
     const childEnv = agentEnvironment(env, {
-      LOOM_USAGE_FILE: usagePath,
       LOOM_JOB_ID: job.id,
       LOOM_JOB_FENCE: String(lease.fence),
       LOOM_REPO: job.repo,
@@ -714,11 +740,10 @@ export async function runJob(
     }
   }
 
-  // The child's own report, read once, before the row: the row is written once.
-  const reported = readUsage(usagePath);
-  for (const note of reported.notes) appendLog(logPath, note);
-  if (reported.usage === undefined) appendLog(logPath, "loom: usage: the child reported none");
-  const usage = reported.usage;
+  // What the adapter reports, read once, before the row: the row is written once.
+  for (const note of agent.usageNotes ?? []) appendLog(logPath, note);
+  if (agent.usage === undefined) appendLog(logPath, "loom: usage: the run reported none");
+  const usage = agent.usage;
 
   let ledgerRunId: string | null = null;
   let ledgerError: string | null = null;

@@ -251,7 +251,7 @@ test("a child's usage file becomes the one row's counts and model, priced by the
   });
 });
 
-test("a child that reports no usage still gets its row, and the log says why it is zero", async () => {
+test("a run that reports no usage still gets its row, and the log says why it is zero", async () => {
   await withTemp(async (dir) => {
     const repo = makeRepo(dir);
     const agent = writeScript(
@@ -277,7 +277,7 @@ test("a child that reports no usage still gets its row, and the log says why it 
     assert.equal(m?.tokensCacheWrite, 0);
     assert.match(
       readFileSync(join(dir, "var/log/u2.log"), "utf8"),
-      /^loom: usage: the child reported none$/m,
+      /^loom: usage: the run reported none$/m,
     );
   });
 });
