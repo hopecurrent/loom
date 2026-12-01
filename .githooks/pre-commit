@@ -29,10 +29,6 @@ if ! ./checks; then
 fi
 # The spec sits beside the main checkout. A worktree's top is deeper, so the
 # main checkout is found from git's common directory.
-if grep -qi 'prose check' quality/waivers.md 2>/dev/null; then
-  echo "pre-commit: prose check waived (quality/waivers.md)"
-  exit 0
-fi
 main="$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)"
 prose="$main/../spec/vale/prose-check.sh"
 if [ ! -f "$prose" ]; then

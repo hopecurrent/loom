@@ -1,38 +1,52 @@
 #!/usr/bin/env bash
 # The checks. What a change must pass before it can land.
+#
+# Every stage is here, and every stage fails closed: a missing tool or a missing
+# spec is an error, never a stage that quietly did not run.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 node --test "test/**/*.test.ts"
 ./node_modules/.bin/eslint .
 ./node_modules/.bin/tsc --noEmit
+
 # Every brief the plan offers must state what done means, how it is verified,
 # what it will not do, what surface it touches, and its size. Every missing
 # section is named, not just the first.
 ./bin/loom issue check plan/issues/*.md
-# The spec's rules a program can check, on this repo: the LANES table against
-# what WORKING.md requires of it, the SPDX line, the lock files, the policy
-# files. The known list is what the tool found the day this line was added; a
-# fault on it passes and a line whose fault is gone fails, so it only shrinks.
-# The spec sits beside the main checkout in every clone on the desk, and its
-# rules are read from its `main`, not from the branch that tree has checked out.
-# A hook is handed GIT_DIR, and `git -C` cannot point away from the repository
-# that variable names (`spec/docs/08-things-that-bite.md`); it is cleared here.
-spec="$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)/../spec"
+
+# The tracked tree must hold no secret, no key, and no term this desk must not
+# publish. The terms are local (`.sanitize`, untracked) or in `SANITIZE_TERMS`.
+./scripts/no-secrets.sh .
+
+# The spec's rules that a program can check: the LANES table against what
+# WORKING.md requires of it, the SPDX line, the lock files, the policy files,
+# the design and security docs. There is no list of accepted faults: a fault
+# fails here until the tree is fixed.
+#
+# The spec sits beside the main checkout on the desk, and CI checks it out into
+# `spec/` inside the workspace. Either is accepted, and neither means the check
+# did not run.
+root="$(pwd -P)"
+spec=""
+for candidate in "$root/../spec" "$root/spec"; do
+  if [ -e "$candidate/.git" ]; then
+    spec="$candidate"
+    break
+  fi
+done
+if [ -z "$spec" ]; then
+  echo "checks: no spec beside this repo or in it; the standards check cannot run" >&2
+  exit 1
+fi
 spec_show() {
   (unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX
     git -C "$spec" show "$1")
 }
-if [ ! -e "$spec/.git" ]; then
-  echo "checks: no spec beside this repo; the standards check did not run" >&2
-  exit 0
-fi
 standards="$(mktemp -t spec-standards)"
 trap 'rm -f "$standards"' EXIT
-# The spec is here, so its `main` is readable or the bar does not run: a silent
-# skip is a bar that cannot say it lost a check. An unreadable one fails here.
 if ! spec_show main:tools/standards.py >"$standards" 2>/dev/null; then
-  echo "checks: the spec beside this repo has no readable main; the standards check did not run" >&2
+  echo "checks: $spec has no readable main; the standards check cannot run" >&2
   exit 1
 fi
-python3 -I "$standards" --known quality/standards-known.txt .
+python3 -I "$standards" .
