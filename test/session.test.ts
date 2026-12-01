@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { Job, Lease } from "../src/core/index.ts";
+import { LandDb } from "../src/land.ts";
 import { Ledger } from "../src/ledger.ts";
 import type { RunOptions, RunOutcome } from "../src/runner.ts";
 import {
@@ -25,6 +26,7 @@ import {
   eta,
   formatDuration,
   formatUsd,
+  landWithPush,
   parseDuration,
   sentence,
   sessionCommand,
@@ -209,6 +211,84 @@ test("three fake issues produce the expected sentence, the file, and the notice"
     assert.equal(readFileSync(join(dir, "var/sessions/s1.md"), "utf8"), `${expected}\n`);
     assert.equal(readFileSync(join(dir, "notified.txt"), "utf8"), `${expected}\n`);
     assert.equal(await showSession("s1", { cwd: dir }), expected);
+  });
+});
+
+test("three clean runs land one at a time, and the sentence counts them", async () => {
+  await withTemp(async (dir) => {
+    issues(dir, "a", "b", "c");
+    const clock = { at: START };
+    let running = 0;
+    let peak = 0;
+    const order: string[] = [];
+    const closed = await startSession(
+      { issues: ["a", "b", "c"], concurrency: 3, repo: join(dir, "repo"), id: "s1" },
+      {
+        cwd: dir,
+        env: { PATH: process.env.PATH },
+        now: () => clock.at,
+        run: fakeRun(clock, 1000, () => ({ result: "succeeded" })),
+        land: async (job) => {
+          running += 1;
+          peak = Math.max(peak, running);
+          order.push(job.id);
+          await new Promise<void>((done) => setImmediate(done));
+          running -= 1;
+          return { landed: true };
+        },
+      },
+    );
+
+    assert.equal(peak, 1, "one land at a time");
+    assert.deepEqual(order.sort(), ["s1-a", "s1-b", "s1-c"]);
+    assert.equal(
+      closed.sentence,
+      "Session s1 closed after 3s: 3 issues, 3 landed (a, b, c). Cost $0.0000.",
+    );
+    assert.equal(closed.clean, true);
+    assert.equal(await showSession("s1", { cwd: dir }), closed.sentence);
+  });
+});
+
+test("a refused land records its reason and the check that failed", async () => {
+  await withTemp(async (dir) => {
+    issues(dir, "a");
+    const clock = { at: START };
+    const closed = await startSession(
+      { issues: ["a"], concurrency: 1, repo: join(dir, "repo"), id: "s1" },
+      {
+        cwd: dir,
+        env: { PATH: process.env.PATH },
+        now: () => clock.at,
+        run: fakeRun(clock, 1000, () => ({ result: "succeeded" })),
+        land: () =>
+          Promise.resolve({
+            landed: false,
+            reason: "checks-failed",
+            result: {
+              landed: false,
+              branch: "job/s1-a",
+              reason: "checks-failed",
+              detail: "the check failed",
+              failedCheck: "./checks",
+            },
+          }),
+      },
+    );
+
+    assert.equal(
+      closed.sentence,
+      "Session s1 closed after 1s: 1 issue, 1 needs a decision " +
+        "(a: not landed: checks-failed: ./checks). Cost $0.0000.",
+    );
+    const db = SessionDb.open(join(dir, "var/session.db"));
+    try {
+      const [record] = db.issues("s1");
+      assert.equal(record?.outcome, "decision");
+      assert.equal(record?.detail, "not landed: checks-failed: ./checks");
+    } finally {
+      db.close();
+    }
   });
 });
 
@@ -494,5 +574,57 @@ test("a real session: a run per issue in the ledger, one session total, one sent
       ledger.close();
     }
     assert.equal(readFileSync(join(dir, "var/sessions/s1.md"), "utf8"), `${closed.sentence}\n`);
+  });
+});
+
+test("a real session pushes and lands a green branch through the dispatcher's lander", async () => {
+  await withTemp(async (dir) => {
+    issues(dir, "a");
+    const origin = join(dir, "origin.git");
+    const seed = join(dir, "seed");
+    const repo = join(dir, "repo");
+    const git = (cwd: string, ...args: string[]): string =>
+      execFileSync("git", args, { cwd, encoding: "utf8", env: GIT_ENV });
+    git(dir, "init", "--quiet", "--bare", "-b", "main", origin);
+    git(dir, "clone", "--quiet", origin, seed);
+    git(seed, "checkout", "--quiet", "-b", "main");
+    mkdirSync(join(seed, ".loom"), { recursive: true });
+    writeFileSync(join(seed, ".loom/checks"), "test -f a.txt\n");
+    writeFileSync(join(seed, "README.md"), "base\n");
+    git(seed, "add", ".loom/checks", "README.md");
+    git(seed, "commit", "--quiet", "-m", "chore: start\n\ncharacter: flax");
+    git(seed, "push", "--quiet", "origin", "main");
+    git(dir, "clone", "--quiet", origin, repo);
+
+    const agent = script(
+      dir,
+      "agent",
+      `echo fine >> a.txt\ngit add a.txt\ngit -c user.name=loom-test -c user.email=loom-test@example.com commit --quiet -m 'feat: change\n\ncharacter: flax'\necho fine`,
+    );
+    const now = Date.now;
+    const closed = await startSession(
+      { issues: ["a"], concurrency: 1, repo, id: "s1" },
+      {
+        cwd: dir,
+        env: { ...process.env, AGENT_CMD: agent, LOOM_RUN_TIMEOUT_MS: "20000" },
+        now,
+        land: (job) => landWithPush(job, { cwd: dir, env: process.env, now }),
+      },
+    );
+
+    assert.match(
+      closed.sentence,
+      /^Session s1 closed after \d+[ms]( \d+s)?: 1 issue, 1 landed \(a\)\. Cost \$\d+\.\d{4}\.$/,
+    );
+    assert.equal(closed.clean, true);
+    assert.equal(git(origin, "show", "main:a.txt").trim(), "fine");
+    const db = LandDb.open(join(dir, "var/land.db"));
+    try {
+      const [record] = db.records();
+      assert.equal(record?.outcome, "landed");
+      assert.equal(record?.branch, "job/s1-a");
+    } finally {
+      db.close();
+    }
   });
 });
