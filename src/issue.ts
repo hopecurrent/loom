@@ -137,18 +137,22 @@ function visible(body: string): string {
  * is not a heading. A canonical section is a `##` heading that starts at the
  * line's first character, so a `###` sub-heading cannot stand in for one.
  */
+/** The front matter's lines, or undefined when the file has none. */
+function frontMatter(markdown: string): string[] | undefined {
+  const lines = markdown.split(/\r?\n/);
+  if ((lines[0] ?? "").trim() !== "---") return undefined;
+  const close = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
+  return close === -1 ? undefined : lines.slice(1, close);
+}
+
 function readHeadings(markdown: string): Heading[] {
   const lines = markdown.split(/\r?\n/);
   const found: { line: number; level: number; text: string }[] = [];
   let fence: { char: string; length: number } | null = null;
   let comment = false;
   let html = false;
-
-  let first = 0;
-  if ((lines[0] ?? "").trim() === "---") {
-    const close = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
-    if (close !== -1) first = close + 1;
-  }
+  const front = frontMatter(markdown);
+  const first = front === undefined ? 0 : front.length + 2;
 
   for (let line = first; line < lines.length; line += 1) {
     const value = lines[line] ?? "";
@@ -161,11 +165,11 @@ function readHeadings(markdown: string): Heading[] {
     }
     const bare = value.trim().toLowerCase();
     if (html) {
-      if (bare.startsWith("</pre") || bare.startsWith("</script")) html = false;
+      if (/^<\/(?:pre|script|style|textarea)\b/.test(bare)) html = false;
       continue;
     }
-    if (bare.startsWith("<pre") || bare.startsWith("<script")) {
-      html = true;
+    if (/^<(?:pre|script|style|textarea)\b/.test(bare)) {
+      if (!bare.includes("</")) html = true;
       continue;
     }
     const stripped = stripComments(value, comment);
@@ -197,10 +201,9 @@ function readHeadings(markdown: string): Heading[] {
   });
 }
 
-/** A size is an unindented `size: S` line in the front matter, nowhere else. */
-function declaresSize(markdown: string): boolean {
-  const front = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(markdown);
-  return front !== null && /^size:[ \t]*[SML][ \t]*$/m.test(front[1] ?? "");
+/** The front matter's `size:` lines, which are the only place a size may hide. */
+function sizeKeys(markdown: string): string[] {
+  return (frontMatter(markdown) ?? []).filter((line) => /^size:/.test(line));
 }
 
 /** Normalise a verification body so `tests pass`, `The tests pass.` match. */
@@ -236,13 +239,42 @@ const RUNNER =
   /^(?:node|npm|npx|pnpm|yarn|pytest|make|go|sh|bash|python3?|cargo|loom|eslint|tsc|deno|bun)\b/;
 const SCRIPT = /\.(?:ts|tsx|js|mjs|cjs|sh|py|md|json|ya?ml)$/i;
 
+const SUBCOMMANDS = new Set([
+  "test",
+  "tests",
+  "run",
+  "build",
+  "check",
+  "ci",
+  "add",
+  "export",
+  "report",
+  "session",
+  "land",
+  "issue",
+  "exec",
+  "install",
+  "lint",
+  "typecheck",
+  "nextest",
+  "fmt",
+  "clippy",
+  "version",
+]);
+
 function commandLike(text: string): boolean {
   const body = text.trim();
   if (body === "") return false;
-  if (!/^(?:[A-Za-z0-9_.+-]+\/)*[A-Za-z0-9_.+-]+(?:[ \t]+[^\n]+)*$/.test(body)) return false;
-  if (RUNNER.test(body)) return true;
-  if (/[/\\]/.test(body)) return true;
-  return SCRIPT.test((body.split(/\s+/)[0] ?? ""));
+  const tokens = body.split(/\s+/);
+  const head = tokens[0] ?? "";
+  const next = tokens[1];
+  if (RUNNER.test(head)) {
+    if (next === undefined) return false;
+    const sub = next.replace(/[^\w-]/g, "");
+    return next.startsWith("-") || SUBCOMMANDS.has(sub) || /[/\\]/.test(next) || SCRIPT.test(next);
+  }
+  if (/^(?:\.{1,2}\/|~?\/)/.test(head)) return true;
+  return /[/\\]/.test(body) && SCRIPT.test(head);
 }
 
 /** Does the verification name something a person can run? */
@@ -255,6 +287,9 @@ function namesCommand(body: string): boolean {
     if ((match[1] ?? "").split("\n").some((line) => commandLike(line))) return true;
   }
   if (/(?:^|[\s"'(])\.{1,2}\/[\w./-]+/.test(text)) return true;
+  if (/(?:^|[\s"'(])(?:[\w.-]+\/)+[\w.-]+\.(?:ts|tsx|js|mjs|cjs|sh|py|md|json|ya?ml)\b/.test(text)) {
+    return true;
+  }
   return /(?:^|\n)\s*(?:node|npm|npx|pnpm|yarn|pytest|make|go|sh|bash|python3?|cargo|loom)\s+(?:--?[\w-]+|test|run|build|check|ci|add|export|report|session|land|issue)\b/.test(
     text,
   );
@@ -316,14 +351,23 @@ export function parseIssue(markdown: string): IssueReport {
 
   // `Size` is a `## Size` heading with S, M, or L, or an unindented
   // `size: S` line in the front matter. A `Goal` section does not replace it.
-  const sizeValue = (sections.Size ?? "")
-    .split("\n")
-    .map((line) => line.trim())
-    .find((line) => line !== "");
-  const hasSize =
-    (sizeValue !== undefined && /^[SML]$/.test(sizeValue)) || declaresSize(markdown);
+  const sizeLines = (sections.Size ?? "").split("\n").map((line) => line.trim());
+  const firstLine = sizeLines.findIndex((line) => line !== "");
+  const sizeValue = firstLine === -1 ? undefined : sizeLines[firstLine];
+  const headingAt = sizeLines.findIndex((line, index) => index > firstLine && line.startsWith("#"));
+  const middle = sizeLines
+    .slice(firstLine + 1, headingAt === -1 ? sizeLines.length : headingAt)
+    .filter((line) => line !== "");
+  const sizeClean = sizeValue !== undefined && /^[SML]$/.test(sizeValue) && middle.length === 0;
+  const keys = sizeKeys(markdown);
+  const frontSize = keys.length === 1 && /^size:[ \t]*[SML][ \t]*$/.test(keys[0] ?? "");
+  const hasSize = sizeClean || frontSize;
   let fifthOk = true;
-  if (sizeValue !== undefined && !/^[SML]$/.test(sizeValue)) {
+  if (sizeValue !== undefined && !sizeClean) {
+    problems.push("Size must be S, M, or L");
+    fifthOk = false;
+  }
+  if (keys.length > 1 || (keys.length === 1 && !frontSize)) {
     problems.push("Size must be S, M, or L");
     fifthOk = false;
   }

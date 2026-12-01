@@ -363,6 +363,53 @@ test("a lowercase size is refused", () => {
 });
 
 test("a sub-heading under Size keeps the size value", () => {
-  const text = brief(GOOD).replace("S\n", "S\n\n### why\n\nbecause\n");
+  const text = brief({ ...GOOD, Size: "S\n\n### why\n\nbecause" });
   assert.equal(checkIssue(text).ok, true);
+});
+
+test("a placeholder code span is not a command", () => {
+  for (const text of ["`n/a`", "`none/none`", "`and/or`", "`go`", "`make it work`", "`cargo cult`"]) {
+    assert.equal(checkIssue(brief({ ...GOOD, Verification: text })).ok, false, text);
+  }
+});
+
+test("a bare path with an extension is a command", () => {
+  for (const text of ["test/issue.test.ts", "plan/measurements.md", "docs/design.md"]) {
+    assert.equal(checkIssue(brief({ ...GOOD, Verification: text })).ok, true, text);
+  }
+});
+
+test("a size with prose after it is refused", () => {
+  const report = checkIssue(brief({ ...GOOD, Size: "S\n\nbig" }));
+  assert.equal(report.ok, false);
+  assert.match(report.problems.join("\n"), /Size must be S, M, or L/);
+});
+
+test("front matter closes with trailing spaces, and a size in the body does not count", () => {
+  const sections = { ...GOOD };
+  delete sections.Size;
+  const text = `---\nkey: value\n---  \n\n${brief(sections)}\nsize: S\n`;
+  const report = checkIssue(text);
+  assert.equal(report.ok, false);
+  assert.ok(report.missing.includes("Size"));
+  const good = `---\nsize: S\n---  \n\n${brief(sections)}`;
+  assert.equal(checkIssue(good).ok, true);
+});
+
+test("an inline pre block does not hide the sections after it", () => {
+  const text =
+    "# Task: x\n\n<pre>x</pre>\n\n## Definition of done\nx\n## Verification\n`./checks`\n## Non-goals\nx\n## Surface delta\nx\n## Size\nS\n";
+  assert.equal(checkIssue(text).ok, true);
+});
+
+test("a style block hides the headings inside it", () => {
+  const text = "# Task: x\n\n<style>\n## Definition of done\nx\n</style>\n";
+  assert.equal(checkIssue(text).ok, false);
+});
+
+test("a duplicate size in the front matter is refused", () => {
+  const text = `---\nsize: S\nsize: M\n---\n\n${brief(GOOD)}`;
+  const report = checkIssue(text);
+  assert.equal(report.ok, false);
+  assert.match(report.problems.join("\n"), /Size must be S, M, or L/);
 });
