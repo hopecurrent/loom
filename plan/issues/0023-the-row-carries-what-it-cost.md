@@ -18,33 +18,38 @@ the child the runner spawns → the one ledger row that records what it cost
 
 ## What to build
 
-- the runner gives the child `LOOM_USAGE_FILE`, an absolute path under the
-  repository's `var/`, created empty before the child starts and removed with
-  the run's other state when a retry starts
-- the file holds one JSON object per line, the shape `pi --json` already emits
-  for a response: `{"model": "...", "input": N, "output": N, "cacheRead": N,
-  "cacheWrite": N}`
-- after the child exits, the runner sums the four counts, takes the model from
-  the file, and writes them in the single row it already writes
-- an absent or empty file writes the row it writes today, plus one line in
+- the run's result carries an optional `usage`: the model it saw, and four
+  counts. The party that ran the agent fills it, and loom reads it into the one
+  row it writes
+- in local mode that party is the child-process adapter in `src/runner.ts`. Its
+  convention stays private to the adapter: a path in the child's environment,
+  created empty before the child starts and removed when a retry starts, holding
+  one JSON object per line in the shape `pi --json` emits
+- an absent or empty report writes the row loom writes today, plus one line in
   `var/log/<id>.log`: `loom: usage: the child reported none`, so a zero row
   reads as "nobody reported", not as "the run was free"
-- `AGENTS.md`'s runner row says the child reports its own usage
+- `deploy/run-job.sh` posts the same field with the result once the HTTP door
+  exists. This item does not build the door, and the local adapter's convention
+  does not become the door's
+- `AGENTS.md` gains the two rules this depends on; the item keeps to them
 
 ## Invariants
 
 1. One row, written once. The run id stays `<job>#<fence>` and a second write is
    still refused; usage arrives before the row, never as an amendment.
-2. A child that reports no usage still gets its row, and the log says why the
+2. Loom learns nothing about the harness. It reads a `usage` the party that ran
+   the agent reports, and it never parses a transcript, names a model it did not
+   receive, or knows what command the child was.
+3. A child that reports no usage still gets its row, and the log says why the
    numbers are zero.
-3. The runner sums the counts from the file. It never estimates them from
-   elapsed time or log size.
-4. The runner records what the child reports and prices nothing. The rates
-   table prices.
+4. The runner sums the counts it receives. It never estimates them from elapsed
+   time or log size.
+5. The runner records what it receives and prices nothing. The rates table
+   prices.
 
 ## Mechanism, by tier
 
-- Tier 3, the environment variable, the parse, the sum, and the one row
+- Tier 3, the result field, the sum, and the one row
 - Tier 5, `./bin/loom cost report` shows a real run's dollars, not zero
 - Tier 6, a planted usage file with known numbers produces a row with exactly
   those numbers, and a price from the rates table
@@ -74,6 +79,7 @@ node --test test/runner.test.ts
 
 ## Non-goals
 
+- the HTTP door, or a broker endpoint that accepts a result
 - a second row, or an update to a row already written
 - reading token counts out of a log or a transcript
 - a provider API call to reconcile usage

@@ -91,6 +91,17 @@ when it merges (`work-item-file-in-repo`).
 - **Loom records; it does not judge.** It records that a job succeeded and
   what checks ran. It does not decide the checks or accept a decision.
   Loom runs the gate by running the target repository's own check command.
+- **Loom does not run agents.** Custody, the gate, and the ledger belong to
+  loom. An agent runs behind a sandbox that has its own verbs, and loom calls a
+  need and reads a result (`design/needs.md`: `Runner` is "the agent harness.
+  Loom never learns what it is"). `src/runner.ts` holds the local adapter, a
+  child process on the desk, and `deploy/run-job.sh` holds the shim that reports
+  from wherever the agent actually ran. A change that teaches loom a harness's
+  tool, protocol, or command line sits at the wrong layer.
+- **Usage comes from whoever ran the agent.** The result carries what the run
+  cost, and the party that ran the agent fills it: the local adapter reads it
+  from the child, and the shim posts it with the result. Loom sums what arrives
+  into the one row it writes. It never measures, estimates, or prices there.
 - **No tool lands.** The MCP door may read, enqueue, cancel, and requeue. A
   `land`, `merge`, `accept`, or `set_bar` tool is a bug, whatever the argument
   for adding it. The MCP door is a planned lane; when it exists, its handshake
