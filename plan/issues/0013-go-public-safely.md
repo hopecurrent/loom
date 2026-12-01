@@ -18,10 +18,14 @@ the owner's hand: a licence, and five settings on the org
 
 ## What to build
 
-- **One licence.** Three places disagree today: `LICENSE` says "Proprietary. All
-  rights reserved", `README.md:16` says "Proprietary", and every `src/` file
-  says `SPDX-License-Identifier: Apache-2.0`. Pick one and make all three agree:
-  the LICENSE text, the README's claim, and the SPDX line in each file.
+- **Copy the org's licence; do not paraphrase it.** `spec/README.md:335`
+  (`decided-one-license`) settles which one: a single licence, all rights reserved,
+  kept in one place, the setup repo's `LICENSE`. A repository copies it and
+  asks nothing. This tree already agrees with the decision everywhere it
+  speaks: `README.md:16` says proprietary, and 53 files carry
+  `SPDX-License-Identifier: LicenseRef-Proprietary`. What it does not do is copy
+  it: `LICENSE` here is a paraphrase, and `diff setup/LICENSE LICENSE` shows it.
+  Replace the paraphrase with the copy.
 - **Secret scanning and push protection, on, before the repository is public.**
   Enabling them is retroactive: the scan of existing history is the audit, and
   the push is the gate.
@@ -35,11 +39,13 @@ the owner's hand: a licence, and five settings on the org
 
 ## Invariants
 
-1. The owner still lands by lock; a contributor never bypasses the check.
-2. No setting is a substitute for the tree being safe: 0021 and 0022 land
+1. The licence is a copy. The org keeps it in one place and a repository asks
+   nothing (`decided-one-license`).
+2. The owner still lands by lock; a contributor never bypasses the check.
+3. No setting is a substitute for the tree being safe: 0021 and 0022 land
    first.
-3. Every decision is recorded in `plan/PUBLISHING.md`, so the next reader does
-   not re-decide it.
+4. `plan/PUBLISHING.md` records every decision, so the next reader does not
+   re-decide it.
 
 ## Mechanism, by tier
 
@@ -50,15 +56,16 @@ the owner's hand: a licence, and five settings on the org
 
 ## Steps
 
-1. The licence decision, and the three places it appears.
+1. `LICENSE` becomes the setup repo's copy.
 2. Secret scanning and push protection on.
 3. The ruleset, with the owner as bypass actor.
 4. `CODEOWNERS` and fork pull requests: decide and record.
 
 ## Definition of done
 
-One licence, stated the same way in `LICENSE`, `README.md`, and the SPDX line of
-every source file.
+One licence, the decided one: `LICENSE` is the setup repo's `LICENSE`, byte for
+byte, with no paraphrase left. The README's claim and the 53 SPDX headers
+already agree with it, and they stay as they are.
 Secret scanning and push protection are on for the org.
 A ruleset on `main` requires `checks` and names the owner as a bypass actor.
 `plan/PUBLISHING.md` records the `CODEOWNERS` and fork-PR decisions.
@@ -67,9 +74,9 @@ A ruleset on `main` requires `checks` and names the owner as a bypass actor.
 
 ```sh
 ./checks                                 # the tree still passes the bar
+diff ~/hopecurrent/setup/LICENSE LICENSE  # nothing: the copy is the copy
 gh api repos/:owner/:repo --jq '.security_and_analysis'
 gh api repos/:owner/:repo/rulesets --jq '.[].name'
-git grep -n -i proprietary -- LICENSE README.md   # nothing, once one licence is chosen
 ```
 
 ## Non-goals

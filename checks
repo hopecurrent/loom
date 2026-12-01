@@ -45,7 +45,7 @@ spec_show() {
   (unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX
     git -C "$spec" show "$1")
 }
-standards="$(mktemp -t spec-standards)"
+standards="$(mktemp -t spec-standards.XXXXXX)"
 trap 'rm -f "$standards"' EXIT
 if ! spec_show main:tools/standards.py >"$standards" 2>/dev/null; then
   echo "checks: $spec has no readable main; the standards check cannot run" >&2

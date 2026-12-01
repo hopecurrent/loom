@@ -23,7 +23,8 @@ const REPO_ENV = [
 ];
 
 function cleanEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, ...extra };
+  // The terms in the caller's environment are not these tests' terms.
+  const env: NodeJS.ProcessEnv = { ...process.env, SANITIZE_TERMS: undefined, ...extra };
   for (const name of REPO_ENV) delete env[name];
   return env;
 }
@@ -49,7 +50,7 @@ function add(dir: string, file: string, text: string): void {
 }
 
 function run(dir: string, env: NodeJS.ProcessEnv = {}, terms?: string) {
-  return spawnSync("sh", terms === undefined ? [script, dir] : [script, dir, terms], {
+  return spawnSync("bash", terms === undefined ? [script, dir] : [script, dir, terms], {
     encoding: "utf8",
     env: cleanEnv(env),
   });
