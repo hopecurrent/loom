@@ -22,8 +22,8 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX \
   GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_QUARANTINE_PATH
 
 fail=0
-list="$(mktemp -t loom-files)"
-terms="$(mktemp -t loom-terms)"
+list="$(mktemp -t loom-files.XXXXXX)"
+terms="$(mktemp -t loom-terms.XXXXXX)"
 trap 'rm -f "$list" "$terms"' EXIT
 
 # The fixed shapes. `git grep -I` skips binary files; only tracked files are read.
