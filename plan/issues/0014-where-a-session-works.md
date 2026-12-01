@@ -22,6 +22,7 @@ the tree a session commits in
 - `.githooks/pre-commit` refuses a commit in the primary checkout on a branch other than `main`.
 - `checks` runs the spec's `tools/standards.py` on the LANES table.
 - `quality/standards-known.txt` lists what that check found on the day it arrived.
+- `main` itself and a merge commit pass through, and `git commit --no-verify` stays git's own escape.
 
 | what | where | tier |
 |---|---|---|
@@ -48,14 +49,16 @@ The standards check reads `quality/standards-known.txt` and a removed line fails
 
 ## Verification
 
-A commit attempt in the primary checkout on a branch prints the refusal and exits 1.
+Run `.githooks/pre-commit` in the primary checkout on a branch and it prints the refusal and exits 1.
 `./checks` runs `standards.py` and a known fault removed from the list fails the check.
+No automated test covers the hook, so a person runs the first line by hand.
 
 ## Non-goals
 
-- putting a session in the queue
+- putting a session in the queue, which `~/hopecurrent/queue`'s `open-next` would do
 - replacing `git commit --no-verify`
 - a second hook directory
+- holding `standards.py`'s `check_lanes` to what git has. It holds LANES to the shape `WORKING.md:412` states, so a branch with no row and a row whose branch git no longer has both still pass. That is lane 0015, which shares this file as its doc.
 
 ## Surface delta
 

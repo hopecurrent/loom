@@ -49,7 +49,7 @@ A successful run leaves branch `job/<id>` and one ledger row.
 ## Verification
 
 `node --test test/runner.test.ts` passes with a fake agent.
-The timeout test kills a child that ignores SIGTERM.
+The timeout test starts a background child and proves that child is dead after the run.
 A non-zero exit leaves the log and the branch, and the runner reports the run as failed.
 
 ## Non-goals

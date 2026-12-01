@@ -2,7 +2,7 @@
 id: 0005-broker-cli
 priority: 50
 blocked-by: [0004]
-touches: [src/cli/, bin/loom]
+touches: [src/cli.ts, src/args.ts, bin/loom]
 brief: plan/issues/0005-broker-cli.md
 ---
 # Task: Broker CLI

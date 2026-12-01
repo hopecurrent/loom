@@ -49,7 +49,7 @@ The expiry refuses a heartbeat exactly at `until`.
 ## Verification
 
 `node --test test/core.test.ts` passes with the Rust tests' names.
-Deleting one expiry rule makes the matching test fail.
+`expiry_is_inclusive_at_the_boundary` runs a heartbeat exactly at `until` and expects a refusal.
 
 ## Non-goals
 

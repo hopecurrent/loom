@@ -48,8 +48,8 @@ The gate refuses a file with one legacy heading alone like any other file.
 ## Verification
 
 `node --test test/issue.test.ts` passes.
+The suite sends a Seam-only file through the command and expects exit 1.
 `loom issue check plan/issues/*.md` passes on the plan.
-A file with `## Seam` and no required section exits 1.
 
 ## Non-goals
 

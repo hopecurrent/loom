@@ -43,7 +43,7 @@ failure: what happens between a red run and a person
 A failed run or a red land creates one fix task per failed head.
 The task carries the failing command, the last 200 lines, and the definition of done.
 Two attempts, then `needs:human`, and never a third.
-The land refuses a fix diff that touches the checks or the test setup.
+`landFix` refuses a fix diff that touches the checks or the test setup.
 
 ## Verification
 

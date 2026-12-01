@@ -46,36 +46,22 @@ export interface IssueReport {
   headings: string[];
 }
 
-/** A heading, its canonical section when it names one, and the body under it. */
+/** A heading, its level, its canonical section when it names one, and the body under it. */
 interface Heading {
   text: string;
+  level: number;
   canonical: Section | "Goal" | null;
   body: string;
 }
 
 const ALIASES = new Map<string, Section | "Goal">([
   ["definition of done", "Definition of done"],
-  ["done", "Definition of done"],
-  ["done when", "Definition of done"],
-  ["acceptance criteria", "Definition of done"],
   ["verification", "Verification"],
-  ["verification plan", "Verification"],
-  ["verify", "Verification"],
-  ["how to verify", "Verification"],
   ["non-goals", "Non-goals"],
   ["non goals", "Non-goals"],
-  ["non-goal", "Non-goals"],
-  ["non goal", "Non-goals"],
-  ["out of scope", "Non-goals"],
   ["surface delta", "Surface delta"],
-  ["surface change", "Surface delta"],
-  ["surface changes", "Surface delta"],
-  ["touches", "Surface delta"],
   ["size", "Size"],
-  ["estimate", "Size"],
-  ["effort", "Size"],
   ["goal", "Goal"],
-  ["the goal", "Goal"],
 ]);
 
 /** Lowercase, unquote and un-emphasise a heading before matching it. */
@@ -89,54 +75,119 @@ function key(text: string): string {
     .toLowerCase();
 }
 
-/** Split a markdown file into headings and the text under each. */
+/** A fence opens with ``` or ~~~ and closes with the same character, at the same length or longer. */
+function fenceAt(line: string): { char: string; length: number } | null {
+  const match = /^\s*(`{3,}|~{3,})/.exec(line);
+  return match === null ? null : { char: match[1][0], length: match[1].length };
+}
+
+/**
+ * Split a markdown file into headings and the text under each.
+ *
+ * A heading in a fence or an HTML comment is not a heading. A body runs to the
+ * next heading of the same level or higher, so a `###` sub-heading belongs to
+ * the section that contains it.
+ */
 function readHeadings(markdown: string): Heading[] {
   const lines = markdown.split(/\r?\n/);
-  const found: { line: number; text: string }[] = [];
-  let fenced = false;
+  const found: { line: number; level: number; text: string }[] = [];
+  let fence: { char: string; length: number } | null = null;
+  let comment = false;
+
   for (const [line, value] of lines.entries()) {
-    if (/^\s*(```|~~~)/.test(value)) {
-      fenced = !fenced;
+    const marker = fenceAt(value);
+    if (fence !== null) {
+      if (marker !== null && marker.char === fence.char && marker.length >= fence.length) {
+        fence = null;
+      }
       continue;
     }
-    if (fenced) continue;
-    const match = /^#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$/.exec(value);
-    if (match) found.push({ line, text: match[1].trim() });
+    if (marker !== null) {
+      fence = marker;
+      continue;
+    }
+    if (comment) {
+      if (value.includes("-->")) comment = false;
+      continue;
+    }
+    const opened = value.indexOf("<!--");
+    if (opened !== -1) {
+      if (value.indexOf("-->", opened + 4) === -1) comment = true;
+      continue;
+    }
+    const match = /^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/.exec(value);
+    if (match) found.push({ line, level: match[1].length, text: match[2].trim() });
   }
 
   return found.map((heading, index) => {
-    const next = found[index + 1]?.line ?? lines.length;
+    let end = lines.length;
+    for (let i = index + 1; i < found.length; i += 1) {
+      if (found[i].level <= heading.level) {
+        end = found[i].line;
+        break;
+      }
+    }
     return {
       text: heading.text,
+      level: heading.level,
       canonical: ALIASES.get(key(heading.text)) ?? null,
-      body: lines.slice(heading.line + 1, next).join("\n").trim(),
+      body: lines.slice(heading.line + 1, end).join("\n").trim(),
     };
   });
 }
 
-/** A size may be a heading, frontmatter, or the `size: S` line in an old title. */
+/** A size is a `## Size` heading or a `size:` line in the front matter, nowhere else. */
 function declaresSize(markdown: string): boolean {
-  return /^\s*(?:[-*]\s*)?size\s*:\s*\S+/im.test(markdown);
+  const front = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(markdown);
+  return front !== null && /^\s*size\s*:\s*\S+\s*$/im.test(front[1] ?? "");
 }
 
 /** Normalise a verification body so `tests pass`, `The tests pass.` match. */
 function verificationWords(body: string): string {
   return body
-    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/```[a-zA-Z0-9]*\n?/g, " ")
+    .replace(/~~~/g, " ")
     .replace(/`/g, "")
     .replace(/^\s*[-*+]\s*(?:\[[ xX]\]\s*)?/, "")
     .replace(/[.,;:!?]+$/g, "")
     .replace(/\s+/g, " ")
     .trim()
     .toLowerCase()
-    .replace(/^(?:the|all|our)\s+/, "");
+    .replace(/^(?:(?:the|all|our|these|those)\s+)+/, "");
 }
+
+const TEST_WORDS = new Set(["test", "tests", "suite", "run"]);
+const PASS_WORDS = new Set(["pass", "passes", "green", "succeed", "succeeds"]);
+const FILLER_WORDS = new Set([
+  "the",
+  "all",
+  "our",
+  "these",
+  "those",
+  "are",
+  "is",
+  "still",
+  "now",
+  "locally",
+  "here",
+  "and",
+  "they",
+  "it",
+  "works",
+]);
 
 /** What is wrong with a verification body, or null when it says what runs. */
 function verificationProblem(body: string): string | null {
   const words = verificationWords(body);
   if (words === "") return "Verification is empty; say what runs";
-  if (/^(?:tests?|test suite)\s+(?:pass|passes)$/.test(words)) {
+  const tokens = words.split(" ").filter((token) => token !== "");
+  const bare =
+    tokens.length > 0 &&
+    tokens.length <= 8 &&
+    tokens.every((token) => TEST_WORDS.has(token) || PASS_WORDS.has(token) || FILLER_WORDS.has(token)) &&
+    tokens.some((token) => TEST_WORDS.has(token)) &&
+    tokens.some((token) => PASS_WORDS.has(token));
+  if (bare) {
     return 'Verification says only "tests pass"; say what runs and what it proves';
   }
   return null;
@@ -149,9 +200,14 @@ function verificationProblem(body: string): string | null {
 export function parseIssue(markdown: string): IssueReport {
   const headings = readHeadings(markdown);
   const sections: Partial<Record<Section | "Goal", string>> = {};
+  const seen = new Map<Section | "Goal", number>();
 
   for (const heading of headings) {
-    if (heading.canonical !== null) sections[heading.canonical] = heading.body;
+    if (heading.canonical !== null) {
+      const count = (seen.get(heading.canonical) ?? 0) + 1;
+      seen.set(heading.canonical, count);
+      if (count === 1) sections[heading.canonical] = heading.body;
+    }
   }
 
   const missing: Section[] = [];
@@ -159,6 +215,11 @@ export function parseIssue(markdown: string): IssueReport {
   const problems: string[] = [];
 
   for (const section of REQUIRED_SECTIONS) {
+    if ((seen.get(section) ?? 0) > 1) {
+      invalid.push(section);
+      problems.push(`duplicate ${section}`);
+      continue;
+    }
     const body = sections[section];
     if (body === undefined || body.trim() === "") {
       missing.push(section);

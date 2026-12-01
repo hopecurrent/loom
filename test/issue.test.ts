@@ -87,7 +87,16 @@ test("an empty verification is refused", () => {
 });
 
 test('a verification that says only "tests pass" is refused', () => {
-  for (const text of ["tests pass", "Tests pass.", "the tests pass", "`tests pass`", "- [x] tests pass"]) {
+  for (const text of [
+    "tests pass",
+    "Tests pass.",
+    "the tests pass",
+    "`tests pass`",
+    "- [x] tests pass",
+    "all the tests pass",
+    "tests pass locally",
+    "tests are green",
+  ]) {
     const report = checkIssue(brief({ ...GOOD, Verification: text }));
     assert.equal(report.ok, false, text);
     assert.deepEqual(report.invalid, ["Verification"]);
@@ -161,4 +170,72 @@ test("a brief with one legacy heading and no required section is refused", () =>
     "Size",
   ]);
   assert.match(report.problems.join("\n"), /missing Definition of done/);
+});
+
+test("a heading inside a fence is not a section", () => {
+  const text = "# Task: x\n\n```\n~~~\n## Definition of done\nx\n## Verification\n./checks\n## Non-goals\nx\n## Surface delta\nx\n## Size\nS\n~~~\n```\n";
+  const report = checkIssue(text);
+  assert.equal(report.ok, false);
+  assert.deepEqual(report.missing, [
+    "Definition of done",
+    "Verification",
+    "Non-goals",
+    "Surface delta",
+    "Size",
+  ]);
+});
+
+test("a heading inside an HTML comment is not a section", () => {
+  const text = "# Task: x\n\n<!--\n## Definition of done\nx\n## Verification\n./checks\n-->\n";
+  const report = checkIssue(text);
+  assert.equal(report.ok, false);
+  assert.ok(report.missing.includes("Definition of done"));
+});
+
+test("a duplicated section is refused", () => {
+  const text = brief(GOOD).replace(
+    "## Verification",
+    "## Verification\n\ntests pass\n\n## Verification",
+  );
+  const report = checkIssue(text);
+  assert.equal(report.ok, false);
+  assert.deepEqual(report.invalid, ["Verification"]);
+  assert.match(report.problems.join("\n"), /duplicate Verification/);
+});
+
+test("a size line outside the front matter is not a size", () => {
+  const sections = { ...GOOD };
+  delete sections.Size;
+  delete sections.Goal;
+  for (const suffix of ["\n\nsize: S\n", "\n\n```\nsize: S\n```\n"]) {
+    const report = checkIssue(brief(sections) + suffix);
+    assert.equal(report.ok, false, suffix);
+    assert.deepEqual(report.missing, ["Size"]);
+  }
+  const front = `---\nsize: S\n---\n\n${brief(sections)}`;
+  assert.equal(checkIssue(front).ok, true);
+});
+
+test("a fenced command is a verification", () => {
+  const report = checkIssue(brief({ ...GOOD, Verification: "```sh\n./checks\n```" }));
+  assert.equal(report.ok, true);
+});
+
+test("a sub-heading keeps its parent section's body", () => {
+  const report = checkIssue(brief({ ...GOOD, Verification: "### what runs\n\n`./checks`\n" }));
+  assert.equal(report.ok, true);
+});
+
+test("the command refuses a Seam-only file", () => {
+  const dir = mkdtempSync(join(tmpdir(), "loom-issue-seam-"));
+  try {
+    const file = join(dir, "seam.md");
+    writeFileSync(file, "# Task: x\n\n## Seam\n\nx\n");
+    const err: string[] = [];
+    const status = issueCommand(["check", file], { out: () => undefined, err: (line) => err.push(line) });
+    assert.equal(status, 1);
+    assert.match(err.join("\n"), /missing Definition of done/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
