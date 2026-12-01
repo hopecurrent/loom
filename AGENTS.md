@@ -34,19 +34,24 @@ explains the shape and why. `plan/` says what to build next and in what order;
 ./bin/loom beat  ID --fence=N
 ./bin/loom done  ID --fence=N
 ./bin/loom reap
+./bin/loom run
+./bin/loom land <branch>
+./bin/loom issue check FILE...
+./bin/loom session start --issues=a,b,c
 ./bin/loom cost report
 ```
 
-`./bin/loom` runs from the checkout, because the PATH does not include it. Only
-these verbs exist today; `run`, `land`, `pr`, `session`, `serve`, and `issue`
-belong to open lanes (`LANES.md`), not to the command line yet.
+`./bin/loom` runs from the checkout, because the PATH does not include it. The
+verbs are `enqueue`, `claim`, `beat`, `done`, `fail`, `reap`, `leases`, `events`,
+`run`, `land`, `issue check`, `session`, and `cost`. `pr`, `serve`, and the MCP
+door belong to open lanes (`LANES.md`).
 
 The HTTP door and the MCP door are planned lanes; today the command line is the
 only door. `crates/` holds the Rust the TypeScript is ported from and is not in
 the checks.
 
 `plan/PROTOCOL.md` states the gate. Today `./checks` and
-`.github/workflows/checks.yml` are its proof. When 0007 lands, the lander reads a target
+`.github/workflows/checks.yml` are its proof. The lander reads a target
 repository's `.loom/checks` and runs its commands. The case the protocol exists for is
 the test repository where two branches pass alone and fail together.
 
