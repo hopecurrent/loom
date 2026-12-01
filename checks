@@ -36,7 +36,7 @@ fi
 # The spec is a checkout at `spec/` inside the repository, which CI provides and
 # which .gitignore keeps out of the tree. It is not sought beside the checkout:
 # one location, and a missing one means the check did not run.
-spec="$repo/spec"
+spec="${SPEC:-$repo/spec}"
 if [ ! -e "$spec/.git" ]; then
   echo "checks: no spec at $spec; the standards check cannot run" >&2
   exit 1

@@ -21,7 +21,6 @@ the public edge: what a stranger may read and what can land
 - `scripts/no-secrets.sh` greps the tracked tree for: `BEGIN … PRIVATE KEY`, `sk-`, `ghp_`, `gho_`, `xox[baprs]-`, `AKIA`, a filled-in `*_KEY=`/`*_TOKEN=`/`*_SECRET=` assignment, any `.env` file, and the internal hostname
 - `./checks` runs that script, so a secret cannot land even by accident
 - secret scanning and push protection are enabled on the org
-- `git grep -i hopecurrent` over tracked files returns nothing (excluding `research/` if it is published and genericised)
 - `scripts/no-secrets.sh` fails on a deliberately planted `sk-…` in a temp tree, and passes on the real one
 - a fresh clone runs `./checks` and passes with no private environment
 - a PR from a fork triggers the workflow and its check is required

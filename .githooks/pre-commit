@@ -30,9 +30,9 @@ fi
 # The spec is a checkout at `spec/` in the main checkout. A worktree's top is
 # deeper, so the main checkout is found from git's common directory.
 main="$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)"
-prose="$main/spec/vale/prose-check.sh"
+prose="${SPEC:-$main/spec}/vale/prose-check.sh"
 if [ ! -f "$prose" ]; then
-  echo "pre-commit: no spec at $main/spec; prose not checked" >&2
+  echo "pre-commit: no spec at ${SPEC:-$main/spec}; prose not checked" >&2
   exit 0
 fi
 exec sh "$prose"
