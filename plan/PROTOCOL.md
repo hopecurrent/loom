@@ -111,14 +111,14 @@ exists, and by review before that.
 
 ## The task format
 
-Every file in `plan/issues/` has five headings, and the issue gate (`loom issue
-check`, which lands with 0008) enforces them:
+Every file in `plan/issues/` has five `##` headings, and the issue gate
+(`loom issue check`, which `./checks` runs) enforces them:
 
-- **Goal.** One paragraph, the outcome, not the plan;
 - **Definition of done.** Checkboxes a reviewer can observe;
-- **Verification.** How a reviewer proves it, ideally with a command;
+- **Verification.** The command or file that proves it, not "tests pass";
 - **Non-goals.** What this task must not do, so it does not sprawl;
-- **Surface delta.** Files added or changed, so two tasks do not collide.
+- **Surface delta.** Files added or changed, so two tasks do not collide;
+- **Size.** S, M, or L.
 
 A task that cannot fill those in is not ready, and the gate says so.
 

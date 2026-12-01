@@ -40,12 +40,12 @@ test("a complete brief passes", () => {
   assert.deepEqual(report.invalid, []);
 });
 
-test("the protocol's Goal shape passes without a Size heading", () => {
+test("a Goal section does not replace Size", () => {
   const sections = { ...GOOD };
   delete sections.Size;
-  const report = checkIssue(brief(sections));
-  assert.equal(report.ok, true);
-  assert.equal(report.sections.Goal, GOOD.Goal);
+  const report = checkIssue(brief({ ...sections, Goal: "A session can start from this file." }));
+  assert.equal(report.ok, false);
+  assert.deepEqual(report.missing, ["Size"]);
 });
 
 test("four incomplete briefs are refused, one section each", () => {
@@ -298,4 +298,71 @@ test("a glob character in a real filename is read literally", () => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a section body that is only a comment is empty", () => {
+  const report = checkIssue(brief({ ...GOOD, "Definition of done": "<!-- a plan -->" }));
+  assert.equal(report.ok, false);
+  assert.ok(report.missing.includes("Definition of done"));
+  const verify = checkIssue(brief({ ...GOOD, Verification: "<!-- `./checks` -->" }));
+  assert.equal(verify.ok, false);
+  assert.ok(verify.missing.includes("Verification"));
+});
+
+test("a code span that names no command is refused", () => {
+  const report = checkIssue(brief({ ...GOOD, Verification: "`TBD`" }));
+  assert.equal(report.ok, false);
+  assert.match(report.problems.join("\n"), /names no command/);
+});
+
+test("a runner word in prose is not a command", () => {
+  for (const text of ["loom is nice", "a cargo cult", "works on Node.js", "see above"]) {
+    assert.equal(checkIssue(brief({ ...GOOD, Verification: text })).ok, false, text);
+  }
+});
+
+test("a runner invocation in prose is a command", () => {
+  for (const text of ["Run ./checks", "make test", "go test ./...", "node --test test/issue.test.ts"]) {
+    assert.equal(checkIssue(brief({ ...GOOD, Verification: text })).ok, true, text);
+  }
+});
+
+test("a heading in front matter is not a section", () => {
+  const text = "---\n## Definition of done\nx\n## Verification\n`./checks`\n---\n\n# Task: x\n";
+  const report = checkIssue(text);
+  assert.equal(report.ok, false);
+  assert.ok(report.missing.includes("Definition of done"));
+});
+
+test("a heading in <pre> is not a section", () => {
+  const text =
+    "# Task: x\n\n<pre>\n## Definition of done\nx\n## Verification\n`./checks`\n</pre>\n";
+  assert.equal(checkIssue(text).ok, false);
+});
+
+test("an inline comment before a heading hides it", () => {
+  const text = "# Task: x\n\n<!-- x -->## Definition of done\nx\n";
+  assert.equal(checkIssue(text).ok, false);
+});
+
+test("an indented size in front matter is not a size", () => {
+  const sections = { ...GOOD };
+  delete sections.Size;
+  const text = `---\n  size: S\n---\n\n${brief(sections)}`;
+  const report = checkIssue(text);
+  assert.equal(report.ok, false);
+  assert.ok(report.missing.includes("Size"));
+});
+
+test("a lowercase size is refused", () => {
+  for (const size of ["s", "m", "l"]) {
+    const report = checkIssue(brief({ ...GOOD, Size: size }));
+    assert.equal(report.ok, false, size);
+    assert.match(report.problems.join("\n"), /Size must be S, M, or L/);
+  }
+});
+
+test("a sub-heading under Size keeps the size value", () => {
+  const text = brief(GOOD).replace("S\n", "S\n\n### why\n\nbecause\n");
+  assert.equal(checkIssue(text).ok, true);
 });
