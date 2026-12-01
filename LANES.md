@@ -15,7 +15,8 @@ A lane opens, starts and closes with a commit that changes its row
 | 0007 | land: the pull request path, or the lock | session | done | — | main | `plan/issues/0007-land.md` |
 | 0008 | the issue gate, local | session | done | — | main | `plan/issues/0008-issue-gate.md` |
 | 0009 | the session: batch, concurrency, sentence | session | done | — | main | `plan/issues/0009-session.md` |
-| 0010 | the fix loop: red to a new task | session | in progress | — | work/0010-fix-loop | `plan/issues/0010-fix-loop.md` |
+| 0010 | the fix loop: red to a new task | session | done | — | main | `plan/issues/0010-fix-loop.md` |
+| 0017 | wire the fix loop into the run and land path | session | open | 0010 | — | `plan/issues/0017-wire-the-fix-loop.md` |
 | 0011 | measure the real repository | session | open | 0006, 0007 | — | `plan/issues/0011-measure.md` |
 | 0012 | build loom with loom | session | open | 0009, 0010 | — | `plan/issues/0012-dogfood.md` |
 | 0013 | go public safely: licence, CI, code owners | session | open | 0001 | — | `plan/issues/0013-go-public-safely.md` |
