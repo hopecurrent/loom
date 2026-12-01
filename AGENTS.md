@@ -35,7 +35,7 @@ explains the shape and why. `plan/` says what to build next and in what order;
 ./bin/loom done  ID --fence=N
 ./bin/loom reap
 ./bin/loom run
-./bin/loom land <branch>
+./bin/loom land <branch>          # not on this repository while it grows
 ./bin/loom issue check FILE...
 ./bin/loom session start --issues=a,b,c
 ./bin/loom cost report

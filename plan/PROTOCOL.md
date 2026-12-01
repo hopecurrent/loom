@@ -4,6 +4,24 @@ Status: 2026-11-29. No forge sits in the loop: no pull requests, no merge queue,
 no hosted CI. An agent lands its own work on `main`, under four rules plus
 one lock. This file is the contract every task file assumes.
 
+## While this repository grows
+
+The owner's word, 2026-12-01. Development lands by hand until `0011` measures
+the loop and `0012` runs a session of this repository's own issues.
+
+- A lane branch reaches `main` by `git merge` and a push, and only after
+  `./checks` passes on the merged tree.
+- `loom land` stays off this repository. It takes a branch and a remote, so it
+  works with no job, no run, and no cost row behind it, and using it alone
+  proves nothing about the loop.
+- Two lanes landed that way before this rule, `0020` and `0021`. `var/land.db`
+  keeps both rows as the evidence that prompted the rule.
+- A change to `checks`, `.loom/` or `.github/workflows/` lands by hand at any
+  time. The lander refuses a candidate that edits the policy judging it
+  (`GATE-checks-source`), and that refusal is the design.
+- This repository writes no ledger row for its own work until `0011`. Until
+  then, no claim rests on `loom cost report`.
+
 ## The rules
 
 1. **The checks are read from `main`, not from your branch.** A branch cannot widen

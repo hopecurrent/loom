@@ -21,7 +21,7 @@ A lane opens, starts and closes with a commit that changes its row
 | 0019 | the land step: a session lands its green branches, one at a time | session | done | — | main | `plan/issues/0019-the-land-step.md` |
 | 0020 | no credentials in the workspace: a run cannot reach the remote | session | done | — | main | `plan/issues/0020-no-credentials.md` |
 | 0011 | measure the real repository | session | open | 0006, 0007 | — | `plan/issues/0011-measure.md` |
-| 0012 | build loom with loom | session | open | 0009, 0010 | — | `plan/issues/0012-dogfood.md` |
+| 0012 | build loom with loom | session | waiting | 0011 | — | `plan/issues/0012-dogfood.md` |
 | 0013 | the licence copy and the org settings | owner | open | — | — | `plan/issues/0013-go-public-safely.md` |
 | 0021 | the vendor pages leave the tree and the notes cite their URLs | session | done | — | main | `plan/issues/0021-the-public-tree.md` |
 | 0022 | push protection and the pre-push sanitizer own the secret scan | session | done | — | main | `plan/issues/0022-the-secret-scan-is-not-ours.md` |
