@@ -1,0 +1,3 @@
+# What the land runs on a merged tree, read from main. A candidate cannot edit this.
+npm ci
+./checks
