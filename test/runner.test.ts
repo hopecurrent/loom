@@ -236,27 +236,30 @@ test("a non-zero exit is the outcome: failed, with the log and the branch left b
 test("a timeout kills the process group and reports failed", async () => {
   await withTemp(async (dir) => {
     const repo = makeRepo(dir);
+    // The pid file is the first thing the child writes, and the timeout is long
+    // enough that the write lands before the kill. Written after the fork, the
+    // race was lost on a loaded machine: one run in five read a file that did
+    // not exist yet, and the bar failed a commit for nothing.
     const agent = writeScript(
       dir,
       "slow",
       [
+        `printf '%s\\n' "$$" > "$LOOM_LOG.helper"`,
         "sleep 30 &",
-        "child=$!",
-        `printf '%s\\n' "$child" > "$LOOM_LOG.helper"`,
-        'wait "$child"',
+        'wait $!',
       ].join("\n"),
     );
     await enqueue(dir, repo, "j3");
 
     const started = Date.now();
-    const result = await run(dir, { AGENT_CMD: agent }, ["--timeout=300"]);
+    const result = await run(dir, { AGENT_CMD: agent }, ["--timeout=1500"]);
     const elapsed = Date.now() - started;
     assert.equal(result.status, 1);
     assert.match(result.out, /^run j3 failed /);
     assert.ok(elapsed < 5_000, `the timeout returned promptly, took ${elapsed} ms`);
 
     const log = readFileSync(join(dir, "var/log/j3.log"), "utf8");
-    assert.match(log, /timed out after 300 ms; killing process group/);
+    assert.match(log, /timed out after 1500 ms; killing process group/);
     assert.ok(existsSync(join(dir, "var/worktrees/j3")), "the worktree survives the kill");
     assert.equal(
       git(repo, ["rev-parse", "--verify", "refs/heads/job/j3"]).length,
