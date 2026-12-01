@@ -44,3 +44,32 @@ the public edge: what a stranger may read and what can land
 1. licence and README claim
 2. remove the internal deploy bits
 3. CI for contributor PRs, code owners, secret scanning
+
+## Definition of done
+
+`.github/workflows/checks.yml` runs `./checks` on a pull request.
+`CODEOWNERS` covers `.loom/checks`, `plan/`, `.github/` and `checks`.
+`scripts/no-secrets.sh` runs in `./checks` and catches a planted key.
+The plan records the decision on `references/*.txt`.
+A fresh clone passes `./checks` with no private environment.
+
+## Verification
+
+A planted `sk-` string fails `scripts/no-secrets.sh` in a temp tree.
+A fresh clone runs `./checks` and passes.
+A pull request from a fork runs the workflow, and the ruleset requires its check.
+
+## Non-goals
+
+- a second required check
+- publishing the vendored reference pages
+- a webhook or an app
+
+## Surface delta
+
+new: `scripts/no-secrets.sh`
+changed: `.github/workflows/checks.yml`, `CODEOWNERS`, `checks`, `CONTRIBUTING.md`, `README.md`, `LICENSE`
+
+## Size
+
+M

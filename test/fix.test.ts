@@ -61,6 +61,18 @@ const ISSUE = `# 0099. Thing
 ## Verification
 
 ./checks
+
+## Non-goals
+
+- nothing else
+
+## Surface delta
+
+none
+
+## Size
+
+S
 `;
 
 interface Fixture {

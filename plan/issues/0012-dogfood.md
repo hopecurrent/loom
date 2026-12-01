@@ -36,3 +36,30 @@ loom against itself
 1. pick three open issues
 2. run the session
 3. write the friction
+
+## Definition of done
+
+A session of at least three open issues runs through the loop.
+Every issue lands by `loom land`.
+The owner reads the session sentence.
+Friction is in `plan/friction.md` and either fixed here or filed next.
+
+## Verification
+
+`loom session show` prints the sentence for the session.
+`var/land.db` has a landed row for every issue in it.
+`plan/friction.md` lists what the run exposed.
+
+## Non-goals
+
+- hand-merging a branch
+- a feature the run did not expose
+- a second session in parallel
+
+## Surface delta
+
+new: `plan/friction.md`
+
+## Size
+
+M

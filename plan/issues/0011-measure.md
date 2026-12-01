@@ -35,3 +35,29 @@ the loop against a real repository
 1. run one task
 2. record time and cost
 3. write the verdict
+
+## Definition of done
+
+One real task runs claim, run, and land on a real repository.
+`plan/measurements.md` records wall clock, per-phase time, ledger cost, and whether a check caught anything.
+A second run is faster, or the measurement states the reason.
+A verdict says whether the loop is fast enough to build loom with.
+
+## Verification
+
+The commands in `plan/measurements.md` reproduce the run.
+The cost in the file equals the ledger row for that run.
+
+## Non-goals
+
+- a benchmark suite
+- a second machine
+- a cost estimate taken from a log
+
+## Surface delta
+
+new: `plan/measurements.md`
+
+## Size
+
+S

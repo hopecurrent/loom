@@ -38,3 +38,30 @@ a job and a machine: what one run is allowed to do
 1. prepare the worktree
 2. run with a timeout and a log
 3. record the run in the ledger
+
+## Definition of done
+
+`loom run` claims a job, creates `var/worktrees/<id>` and runs `AGENT_CMD`.
+The log is `var/log/<id>.log` and the exit code is the outcome.
+A timeout kills the process group and reports failed.
+A successful run leaves branch `job/<id>` and one ledger row.
+
+## Verification
+
+`node --test test/runner.test.ts` passes with a fake agent.
+The timeout test kills a child that ignores SIGTERM.
+A non-zero exit leaves the log and the branch, and the runner reports the run as failed.
+
+## Non-goals
+
+- a sandbox
+- more than one job per process
+- a credential that can write `main`
+
+## Surface delta
+
+new: `src/runner.ts`, `test/runner.test.ts`
+
+## Size
+
+M

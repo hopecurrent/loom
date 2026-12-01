@@ -37,3 +37,31 @@ the brief a session is allowed to start
 1. parse the sections
 2. the missing-section message
 3. wire it into `./checks`
+
+## Definition of done
+
+`loom issue check` exits 1 and names every missing section.
+The gate refuses an empty verification, or one that says only "tests pass".
+`./checks` runs the gate on `plan/issues/*.md`.
+The gate refuses a file with one legacy heading alone like any other file.
+
+## Verification
+
+`node --test test/issue.test.ts` passes.
+`loom issue check plan/issues/*.md` passes on the plan.
+A file with `## Seam` and no required section exits 1.
+
+## Non-goals
+
+- a template generator
+- a prose review of the brief
+- a separate list of grandfathered files
+
+## Surface delta
+
+new: `src/issue.ts`, `test/issue.test.ts`
+changed: `checks`
+
+## Size
+
+S

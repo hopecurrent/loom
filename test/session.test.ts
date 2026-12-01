@@ -42,7 +42,36 @@ import { Store } from "../src/store.ts";
 
 const START = Date.UTC(2026, 10, 29, 10, 0, 0);
 
-const BRIEF = "# Task: a fake issue\n\n## Seam\n\nthe seam\n\n## What to build\n\nsomething\n";
+const BRIEF = `# Task: a fake issue
+
+## Seam
+
+the seam
+
+## What to build
+
+something
+
+## Definition of done
+
+- [ ] it works
+
+## Verification
+
+./checks
+
+## Non-goals
+
+- nothing else
+
+## Surface delta
+
+none
+
+## Size
+
+S
+`;
 
 async function withTemp(fn: (dir: string) => Promise<void>): Promise<void> {
   const dir = mkdtempSync(join(tmpdir(), "loom-session-"));

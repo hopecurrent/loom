@@ -39,3 +39,30 @@ the one transaction that takes custody
 1. schema and store skeleton
 2. the claim transaction
 3. reap and refuse, with tests
+
+## Definition of done
+
+Claim is one `BEGIN IMMEDIATE` transaction and two concurrent claims cannot both win.
+The store refuses a stale fence and leaves the row unchanged.
+Reap advances the fence in the same transaction.
+The event log records every change with a monotonic id.
+
+## Verification
+
+`node --test test/store.test.ts` passes.
+`two_connections_cannot_both_take_the_same_job` races two connections on one file.
+A stale result leaves the row byte-identical.
+
+## Non-goals
+
+- a second writer
+- an ORM
+- a cache in front of the store
+
+## Surface delta
+
+new: `src/store.ts`, `src/schema.sql`, `test/store.test.ts`
+
+## Size
+
+M

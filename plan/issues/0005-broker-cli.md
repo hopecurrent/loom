@@ -37,3 +37,30 @@ the terminal: what a person can ask the broker
 1. enqueue, claim, beat
 2. done, fail, leases, events
 3. reap, then the end-to-end test
+
+## Definition of done
+
+`loom enqueue|claim|beat|done|fail|reap|leases|events` all run against `var/loom.db`.
+Each command prints one line and exits non-zero on a refused fence.
+`loom reap` is safe to run twice.
+
+## Verification
+
+`node --test test/broker.test.ts test/cli.test.ts` passes.
+Enqueue to claim to beat to done works in one transcript.
+A stale fence exits non-zero and names the fence.
+
+## Non-goals
+
+- the HTTP door
+- the MCP door
+- a REPL
+
+## Surface delta
+
+new: `src/cli.ts`, `src/args.ts`
+changed: `bin/loom`, `src/main.ts`
+
+## Size
+
+M

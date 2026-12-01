@@ -149,3 +149,16 @@ test("the real command line refuses a bad task file with exit 1", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a brief with one legacy heading and no required section is refused", () => {
+  const report = checkIssue("# Task: x\n\n## Seam\n\nthis file claims a shape, not a brief\n");
+  assert.equal(report.ok, false);
+  assert.deepEqual(report.missing, [
+    "Definition of done",
+    "Verification",
+    "Non-goals",
+    "Surface delta",
+    "Size",
+  ]);
+  assert.match(report.problems.join("\n"), /missing Definition of done/);
+});

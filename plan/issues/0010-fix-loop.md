@@ -37,3 +37,31 @@ failure: what happens between a red run and a person
 1. detect the failure
 2. compose the task
 3. the cap and the label
+
+## Definition of done
+
+A failed run or a red land creates one fix task per failed head.
+The task carries the failing command, the last 200 lines, and the definition of done.
+Two attempts, then `needs:human`, and never a third.
+The land refuses a fix diff that touches the checks or the test setup.
+
+## Verification
+
+`node --test test/fix.test.ts` passes.
+A replay at the same head adds no second job.
+A third failed head writes the label and enqueues no job.
+
+## Non-goals
+
+- a third attempt
+- judging whether a fix is good
+- a `loom fix` verb
+
+## Surface delta
+
+new: `src/fix.ts`, `test/fix.test.ts`
+changed: `src/land.ts`
+
+## Size
+
+M

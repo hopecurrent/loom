@@ -39,3 +39,27 @@ custody: who holds a job and until when
 1. port states and fence
 2. port expiry and selection
 3. port the tests one for one
+
+## Definition of done
+
+`src/core` holds states, fence, expiry and selection with no IO and no clock.
+Every test in `crates/loom-core/src/lib.rs` exists in `test/core.test.ts` under the same name.
+The expiry refuses a heartbeat exactly at `until`.
+
+## Verification
+
+`node --test test/core.test.ts` passes with the Rust tests' names.
+Deleting one expiry rule makes the matching test fail.
+
+## Non-goals
+
+- porting the `crates/loom` API, MCP, and gate crates
+- storing anything in the core
+
+## Surface delta
+
+new: `src/core/`, `test/core.test.ts`
+
+## Size
+
+M

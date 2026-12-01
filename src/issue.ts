@@ -3,11 +3,9 @@
  * The issue gate: the five things a task file must state before a session may
  * start. A parser and one result type; the command line only prints it.
  *
- * The plan is mid-migration. Files written to `plan/PROTOCOL.md` carry Goal,
- * Definition of done, Verification, Non-goals and Surface delta; older files
- * carry Seam, What to build, Invariants, Mechanism and Steps. Both are a brief
- * a session can start from, so both pass. A file that claims neither shape is
- * checked against the protocol's sections and every missing one is named.
+ * Every task file states a Definition of done, a Verification, Non-goals and a
+ * Surface delta, plus Size or Goal. A file that states one and not the rest is
+ * refused, and every missing section is named.
  */
 
 import { globSync, readFileSync } from "node:fs";
@@ -46,14 +44,11 @@ export interface IssueReport {
   sections: Partial<Record<Section | "Goal", string>>;
   /** The headings as they appeared in the file. */
   headings: string[];
-  /** True when the file has the older brief shape and no protocol heading. */
-  legacy: boolean;
 }
 
 /** A heading, its canonical section when it names one, and the body under it. */
 interface Heading {
   text: string;
-  key: string;
   canonical: Section | "Goal" | null;
   body: string;
 }
@@ -81,22 +76,6 @@ const ALIASES = new Map<string, Section | "Goal">([
   ["effort", "Size"],
   ["goal", "Goal"],
   ["the goal", "Goal"],
-]);
-
-/**
- * Headings from the brief shape the plan used before `PROTOCOL.md`. One of
- * these and no protocol heading means the file is a brief in that older shape.
- */
-const LEGACY = new Set([
-  "seam",
-  "what to build",
-  "invariants",
-  "invariant",
-  "mechanism",
-  "mechanism, by tier",
-  "the mechanism",
-  "steps",
-  "what this lane leaves out",
 ]);
 
 /** Lowercase, unquote and un-emphasise a heading before matching it. */
@@ -129,7 +108,6 @@ function readHeadings(markdown: string): Heading[] {
     const next = found[index + 1]?.line ?? lines.length;
     return {
       text: heading.text,
-      key: key(heading.text),
       canonical: ALIASES.get(key(heading.text)) ?? null,
       body: lines.slice(heading.line + 1, next).join("\n").trim(),
     };
@@ -176,23 +154,6 @@ export function parseIssue(markdown: string): IssueReport {
     if (heading.canonical !== null) sections[heading.canonical] = heading.body;
   }
 
-  const legacy =
-    headings.some((heading) => LEGACY.has(heading.key)) &&
-    !headings.some((heading) => heading.canonical !== null);
-  if (legacy) {
-    return {
-      ok: true,
-      valid: true,
-      missing: [],
-      missingSections: [],
-      invalid: [],
-      problems: [],
-      sections,
-      headings: headings.map((heading) => heading.text),
-      legacy: true,
-    };
-  }
-
   const missing: Section[] = [];
   const invalid: Section[] = [];
   const problems: string[] = [];
@@ -233,7 +194,6 @@ export function parseIssue(markdown: string): IssueReport {
     problems,
     sections,
     headings: headings.map((heading) => heading.text),
-    legacy: false,
   };
 }
 
@@ -308,7 +268,7 @@ export function issueCommand(argv: readonly string[], deps: IssueDeps): number {
       refused = true;
       deps.err(`${path}: ${report.problems.join("; ")}`);
     } else {
-      deps.out(`ok ${path}${report.legacy ? " (legacy brief)" : ""}`);
+      deps.out(`ok ${path}`);
     }
   }
   return refused ? 1 : 0;

@@ -40,3 +40,31 @@ the boundary between work and money: every spend writes a row
 1. the schema and the price file
 2. the computation and the insert
 3. report and monthly CSV
+
+## Definition of done
+
+`var/loom.db` has `rates`, `runs`, `sessions` and `reconciliations`.
+`loom cost add` writes one row from measured quantities.
+`loom cost report --month` totals by project, kind, session, and issue.
+`loom cost export --month` writes the same bytes every time.
+
+## Verification
+
+`node --test test/prices.test.ts test/ledger.test.ts test/cost.test.ts` passes.
+Three synthetic runs total an exact micro-USD number.
+Two exports of one month produce byte-identical files.
+
+## Non-goals
+
+- a price inferred from a token estimate no provider reported
+- a dashboard
+- a second ledger
+
+## Surface delta
+
+new: `src/prices.ts`, `src/ledger.ts`, `src/cost.ts`, tests
+changed: `src/main.ts`, `src/schema.sql`
+
+## Size
+
+M
