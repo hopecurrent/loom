@@ -1,3 +1,5 @@
 # What the land runs on a merged tree, read from main. A candidate cannot edit this.
-npm ci
-./checks
+# One line: the checks run in the Linux container CI's family, with the spec
+# copied in (its default is SPEC, then the main checkout's spec/), so the land
+# and `./scripts/work-area.sh` give one verdict.
+./scripts/checks-container.sh .
