@@ -30,11 +30,11 @@ itself is untrusted, not before.
 | **gVisor (`runsc`)** | user-space kernel, `--runtime=runsc` | a real kernel escape | €0, and a syscall overhead that is workload-dependent |
 | **Firecracker / E2B / Modal** | KVM microVM per task | a compromised agent that must not touch the host at all | $0.05–0.18 per core-hour |
 
-Sources: `../references/gvisor-2026-11-29.txt`,
-`../references/firecracker-2026-11-29.txt`,
-`../references/bubblewrap-2026-11-29.txt`,
-`../references/e2b-pricing-2026-11-29.txt`,
-`../references/tailscale-pricing-2026-11-29.txt` (the tailnet in the diagram is
+Sources: https://raw.githubusercontent.com/google/gvisor/master/README.md,
+https://raw.githubusercontent.com/firecracker-microvm/firecracker/main/README.md,
+https://raw.githubusercontent.com/containers/bubblewrap/main/README.md,
+https://e2b.dev/pricing,
+https://tailscale.com/pricing (the tailnet in the diagram is
 free at this size: up to 6 users, unlimited devices).
 
 ## The cheap stack, concretely

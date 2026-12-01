@@ -8,6 +8,9 @@ All snapshots were fetched on **2026-11-29** by `../research/fetch.py`. Each fil
 repeats its URL and date in its first two lines. Do not edit a snapshot by hand;
 fetch it again, because the point is that it is what the page said.
 
+This desk holds the pages and does not republish them: the tracked tree holds
+this index, and `research/` cites the URLs below.
+
 | file | url |
 |---|---|
 | `anthropic-agent-sdk-2026-11-29.txt` | https://docs.claude.com/en/api/agent-sdk/overview |

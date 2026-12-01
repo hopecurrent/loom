@@ -10,10 +10,10 @@ The idea is old and well documented, under three names: **gating**,
 
 | who | what | where |
 |---|---|---|
-| **Zuul** (OpenStack, 2012) | "a gating system should always test each change applied to the tip of the branch exactly as it is going to be merged"; its *dependent pipeline* tests changes in parallel, assuming the ones ahead succeed, and retests if one fails | `../references/zuul-gating-2026-11-29.txt` |
-| **Bors / bors-ng** | the "main branch never breaks" bot, and the canonical illustration: PR #1 renames a function, PR #2 calls it — each green, together red | `../references/bors-2026-11-29.txt` |
-| **GitHub merge queue** (2023) | FIFO groups; a temporary `gh-readonly-queue/{base}` branch that merges the PR with everything ahead of it; required checks run on that; the group merges only if green; configurable group size and build concurrency | `../references/gh-merge-queue-2026-11-29.txt` |
-| **Mergify, Graphite, Aviator** | commercial merge queues with exactly the features this note proposed: batching, fastest-failure bisection, flaky-test quarantine | `../references/mergify-2026-11-29.txt`, `../references/graphite-merge-queue-2026-11-29.txt` |
+| **Zuul** (OpenStack, 2012) | "a gating system should always test each change applied to the tip of the branch exactly as it is going to be merged"; its *dependent pipeline* tests changes in parallel, assuming the ones ahead succeed, and retests if one fails | https://zuul-ci.org/docs/zuul/latest/gating.html |
+| **Bors / bors-ng** | the "main branch never breaks" bot, and the canonical illustration: pull request 1 renames a function, pull request 2 calls it, each green, together red | https://raw.githubusercontent.com/bors-ng/bors-ng/master/README.md |
+| **GitHub merge queue** (2023) | FIFO groups; a temporary `gh-readonly-queue/{base}` branch that merges the PR with everything ahead of it; required checks run on that; the group merges only if green; configurable group size and build concurrency | https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/configuring-pull-request-merges/managing-a-merge-queue |
+| **Mergify, Graphite, Aviator** | commercial merge queues with exactly the features this note proposed: batching, fastest-failure bisection, flaky-test quarantine | https://mergify.com/product/merge-queue, https://graphite.dev/features/merge-queue |
 
 Bors itself is deprecated *because* GitHub shipped the built-in queue, which is
 the clearest sign the problem is mainstream.
@@ -80,10 +80,10 @@ the agent that broke it.
 | **Prow / Tide** (Kubernetes) | GitHub API | yes | GitHub only | batches PRs into one tested set |
 | **Mergify, Graphite, Aviator** | GitHub | no | no | batches, fail-fast bisection, flake quarantine |
 
-Sources: `../references/gitlab-merge-trains-2026-11-29.txt`,
-`../references/zuul-drivers-2026-11-29.txt`,
-`../references/gerrit-submit-2026-11-29.txt`,
-`../references/mergify-2026-11-29.txt`.
+Sources: https://docs.gitlab.com/ci/pipelines/merge_trains/,
+https://zuul-ci.org/docs/zuul/latest/drivers/index.html,
+https://gerrit-review.googlesource.com/Documentation/config-submit-requirements.html,
+https://mergify.com/product/merge-queue.
 
 If the remote stays a plain git endpoint, the only serious off-the-shelf option
 is **Zuul** — it has drivers for Gerrit, GitHub and GitLab, and its "gating"
@@ -113,9 +113,9 @@ Not as a built-in product. What exists is three pieces you compose:
 | **Agentic Workflows** (GitHub Next) | a natural-language workflow compiled to Actions YAML, triggered by repository events, with read-only tools and safe outputs (at most one PR) | engine-neutral (Copilot, Claude Code, …), but it is a workflow you write and maintain |
 | **Copilot Autofix** | proposes a fix for a **code-scanning/security alert** | scoped to security alerts, not a failing test or lint |
 
-Sources: `../references/copilot-coding-agent-2026-11-29.txt`,
-`../references/gh-aw-2026-11-29.txt`,
-`../references/copilot-autofix-2026-11-29.txt`.
+Sources: https://docs.github.com/en/copilot/concepts/agents/coding-agent/about-coding-agent,
+https://githubnext.com/projects/agentic-workflows/,
+https://docs.github.com/en/code-security/code-scanning/managing-code-scanning-alerts/responsible-use-autofix-code-scanning.
 
 You *can* wire the loop: `on: workflow_run` failure → an agentic workflow → an
 agent that reads the failing log, pushes a fix, and lets the merge queue retest.

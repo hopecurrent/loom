@@ -33,8 +33,8 @@ Per million tokens, standard tier, USD. `hit` is the cached-input read price.
 | GPT-6.1 Terra | 0.50 | 2.50 | 0.025 | — |
 | GPT-6 Luna | 0.05 | 0.25 | 0.005 | — |
 
-Sources: `../references/anthropic-api-pricing-2026-11-29.txt`,
-`../references/openai-pricing-2026-11-29.txt`.
+Sources: https://platform.claude.com/docs/en/about-claude/pricing,
+https://platform.openai.com/docs/pricing.
 
 Two traps in the table:
 
@@ -47,7 +47,7 @@ Two traps in the table:
 
 Subscriptions, for comparison: Claude Pro $20/month, Max $100/month (includes
 $100 of API credits, 5x Pro usage), Ultra $200/month. Source:
-`../references/anthropic-pricing-2026-11-29.txt`. A subscription is a *usage
+https://www.anthropic.com/pricing. A subscription is a *usage
 window*, not a token budget: a worker running all day hits the window, and then
 it is idle or paying API rates. It is the right shape for the human and for one
 long-running worker, not for ten.

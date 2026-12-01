@@ -123,6 +123,6 @@ command yet.
 git config core.hooksPath .githooks   # once per clone
 ```
 
-A contributor's change lands as a pull request whose `checks` check passes. The
-owner's own work lands by `loom land` once 0007 lands. `plan/PROTOCOL.md` has the
-four rules that make that safe.
+The owner lands by `loom land`, which merges a branch onto `main`, runs the checks
+in the merged tree, and pushes under a lock. CI runs the same checks on every push
+to `main`. The project does not require a pull request. `plan/PROTOCOL.md` has the rules that make landing safe.

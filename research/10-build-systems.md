@@ -32,18 +32,18 @@ larger decision than hosting.
 | **Daytona** | per vCPU | per GiB | per GiB, persistent | volumes | ms–s | $0.10 |
 | **Blacksmith / Depot / Namespace** | CI runners | CI runners | sticky disks at $0.50/GB-mo | CI-shaped | job start | $0.18 (Depot/GHA), $0.004/min Blacksmith |
 
-Sources: `../references/cf-containers-pricing-2026-11-29.txt`,
-`../references/fly-pricing-2026-11-29.txt`,
-`../references/fly-machines-2026-11-29.txt`,
-`../references/modal-volumes-2026-11-29.txt`,
-`../references/depot-docs-2026-11-29.txt`,
-`../references/modal-resources-2026-11-29.txt`,
-`../references/modal-pricing-2026-11-29.txt`,
-`../references/e2b-pricing-2026-11-29.txt`,
-`../references/daytona-pricing-2026-11-29.txt`,
-`../references/depot-pricing-2026-11-29.txt`,
-`../references/blacksmith-pricing-2026-11-29.txt`,
-`../references/buildbuddy-pricing-2026-11-29.txt`.
+Sources: https://developers.cloudflare.com/containers/pricing/,
+https://fly.io/docs/about/pricing/,
+https://fly.io/docs/machines/guides-examples/machines-app-using-flyctl/,
+https://modal.com/docs/guide/volumes,
+https://depot.dev/docs/overview,
+https://modal.com/docs/guide/resources,
+https://modal.com/pricing,
+https://e2b.dev/pricing,
+https://www.daytona.io/pricing,
+https://depot.dev/pricing,
+https://www.blacksmith.sh/pricing,
+https://www.buildbuddy.io/pricing/.
 
 ## Why not Modal
 

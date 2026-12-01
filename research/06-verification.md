@@ -37,14 +37,14 @@ how that gap gets closed, and they differ by two orders of magnitude in cost.
 | **the `loom` crate** | permutation-tests concurrent `std::sync` use | seconds–minutes | a race a stress test would flake on |
 | **`cargo nextest`** | runner: sharding, retries, timeouts, JUnit | faster than `cargo test` | a hung test that would otherwise wedge a worker |
 
-Sources: `../references/proptest-2026-11-29.txt`,
-`../references/cargo-semver-checks-2026-11-29.txt`,
-`../references/cargo-public-api-2026-11-29.txt`,
-`../references/stateright-2026-11-29.txt`,
-`../references/kani-2026-11-29.txt`,
-`../references/miri-2026-11-29.txt`,
-`../references/cargo-mutants-2026-11-29.txt`,
-`../references/cargo-nextest-2026-11-29.txt`.
+Sources: https://raw.githubusercontent.com/proptest-rs/proptest/main/proptest/README.md,
+https://raw.githubusercontent.com/obi1kenobi/cargo-semver-checks/main/README.md,
+https://raw.githubusercontent.com/cargo-public-api/cargo-public-api/main/README.md,
+https://raw.githubusercontent.com/stateright/stateright/master/README.md,
+https://raw.githubusercontent.com/model-checking/kani/main/README.md,
+https://raw.githubusercontent.com/rust-lang/miri/master/README.md,
+https://raw.githubusercontent.com/sourcefrog/cargo-mutants/main/README.md,
+https://raw.githubusercontent.com/nextest-rs/nextest/main/README.md.
 
 Notes that are easy to get wrong:
 

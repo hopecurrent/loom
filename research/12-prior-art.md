@@ -10,11 +10,11 @@ category:
 
 | product | what it does | source |
 |---|---|---|
-| GitHub Copilot cloud agent | a session that edits a repo in a cloud sandbox, an Actions runner, or a *remote custom environment* you run | `../references/copilot-coding-agent-2026-11-29.txt` |
-| Cursor cloud agents / automations | background agents from the mid tier up | `../references/cursor-pricing-2026-11-29.txt` |
-| Devin, Claude Managed Agents, OpenAI Agents API, Gemini managed agents | the vendor runs the loop in **your** sandbox, sending commands and file edits into a container you own | `../references/cf-coding-agents-2026-11-29.txt` |
-| OpenHands Agent Canvas | self-hosted control centre that runs Pi, Claude Code, Codex, OpenCode against your own machines | `../references/openhands-2026-11-29.txt` |
-| Claude Agent SDK | the loop itself as a library — you supply the tools, sandbox and policy | `../references/anthropic-agent-sdk-2026-11-29.txt` |
+| GitHub Copilot cloud agent | a session that edits a repo in a cloud sandbox, an Actions runner, or a *remote custom environment* you run | https://docs.github.com/en/copilot/concepts/agents/coding-agent/about-coding-agent |
+| Cursor cloud agents / automations | background agents from the mid tier up | https://cursor.com/pricing |
+| Devin, Claude Managed Agents, OpenAI Agents API, Gemini managed agents | the vendor runs the loop in **your** sandbox, sending commands and file edits into a container you own | https://developers.cloudflare.com/sandbox/coding-agents/ |
+| OpenHands Agent Canvas | self-hosted control center that runs Pi, Claude Code, Codex, OpenCode against your own machines | https://raw.githubusercontent.com/All-Hands-AI/OpenHands/main/README.md |
+| Claude Agent SDK | the loop itself as a library, where you supply the tools, sandbox, and policy | https://docs.claude.com/en/api/agent-sdk/overview |
 
 That last row is the important trend: **"vendor loop, your sandbox"** is now a
 supported integration shape. Devin Outpost, Cursor's self-hosted session, Claude
