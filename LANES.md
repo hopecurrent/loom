@@ -22,9 +22,9 @@ A lane opens, starts and closes with a commit that changes its row
 | 0020 | no credentials in the workspace: a run cannot reach the remote | session | done | — | main | `plan/issues/0020-no-credentials.md` |
 | 0011 | measure the real repository | session | open | 0006, 0007 | — | `plan/issues/0011-measure.md` |
 | 0012 | build loom with loom | session | open | 0009, 0010 | — | `plan/issues/0012-dogfood.md` |
-| 0013 | publish: the licence copy and the org's settings | owner | waiting | 0021, 0022 | — | `plan/issues/0013-go-public-safely.md` |
-| 0021 | the public tree: the vendor pages leave and the notes cite their URLs | session | in progress | — | work/0021-the-public-tree | `plan/issues/0021-the-public-tree.md` |
-| 0022 | the secret scan is not ours: push protection and the pre-push sanitizer own it | session | in progress | — | work/0022-the-secret-scan-is-not-ours | `plan/issues/0022-the-secret-scan-is-not-ours.md` |
+| 0013 | the licence copy and the org settings | owner | open | — | — | `plan/issues/0013-go-public-safely.md` |
+| 0021 | the vendor pages leave the tree and the notes cite their URLs | session | done | — | main | `plan/issues/0021-the-public-tree.md` |
+| 0022 | push protection and the pre-push sanitizer own the secret scan | session | done | — | main | `plan/issues/0022-the-secret-scan-is-not-ours.md` |
 | 0014 | where a session works: a worktree, and a hook that refuses the primary one | session | done | none | main | `plan/issues/0014-where-a-session-works.md` |
 | 0015 | the bar survives the desk: a lane row closes when its branch merges, and a run's work dir stays out of both | session | done | — | main | `plan/issues/0014-where-a-session-works.md` |
 | docs-workflow | The broker and canonizer model, and the proof bar | session | done | — | main | design/exchange.md |
