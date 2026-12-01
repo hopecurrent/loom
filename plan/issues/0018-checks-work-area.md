@@ -76,8 +76,7 @@ With a container runtime installed, `./scripts/work-area.sh HEAD` exits 0 on
 `main`, prints one path outside the repository, and leaves the desk's
 `git status --porcelain` empty. A branch with a failing test makes it exit
 non-zero and the output names the test. `loom land` on a green branch runs
-`.loom/checks` in the same container and lands it. `act -j checks` gives the
-same verdict on the same commit.
+`.loom/checks` in the same container and lands it.
 
 ## Verification
 
