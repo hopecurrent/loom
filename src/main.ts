@@ -5,7 +5,7 @@ import { costCommand } from "./cost.ts";
 import { issueCommand } from "./issue.ts";
 import { landCommand } from "./land.ts";
 import { runnerCommand } from "./runner.ts";
-import { sessionCommand } from "./session.ts";
+import { landWithPush, sessionCommand } from "./session.ts";
 import { DEFAULT_DB, Store } from "./store.ts";
 
 const argv = process.argv.slice(2);
@@ -38,8 +38,16 @@ if (argv[0] === "land") {
 if (argv[0] === "run") process.exit(await runnerCommand(argv.slice(1)));
 
 // `session` enqueues a batch, runs it under a concurrency, and says one sentence.
+// The dispatcher also lands each green branch, one at a time, after its run.
 if (argv[0] === "session") {
-  process.exit(await sessionCommand(argv.slice(1), { now: () => Date.now() }));
+  const now = (): number => Date.now();
+  const cwd = process.cwd();
+  process.exit(
+    await sessionCommand(argv.slice(1), {
+      now,
+      land: (job) => landWithPush(job, { cwd, env: process.env, now }),
+    }),
+  );
 }
 
 if (argv[0] === "version" || argv[0] === "--version") {

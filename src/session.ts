@@ -24,8 +24,9 @@ import { DatabaseSync } from "node:sqlite";
 import { DEFAULT_TTL_MS } from "./core/index.ts";
 import type { Job, Lease } from "./core/index.ts";
 import { checkIssueFile } from "./issue.ts";
-import { DEFAULT_DB as LEDGER_DB, Ledger } from "./ledger.ts";
+import { DEFAULT_LAND_DB, land } from "./land.ts";
 import type { LandResult } from "./land.ts";
+import { DEFAULT_DB as LEDGER_DB, Ledger } from "./ledger.ts";
 import { describeFix, healLand, healRun, resolveRepo, runJob, timeoutFromEnvironment } from "./runner.ts";
 import type { RunOptions, RunOutcome } from "./runner.ts";
 import { DEFAULT_DB as STORE_DB, Store } from "./store.ts";
@@ -552,6 +553,76 @@ export interface SessionDeps {
   land?: (job: Job) => Promise<LandOutcome>;
 }
 
+/** What the dispatcher's lander needs to push and land one candidate. */
+export interface LanderOptions {
+  cwd: string;
+  env?: NodeJS.ProcessEnv;
+  now: () => number;
+  remote?: string;
+  db?: string;
+  holder?: string;
+}
+
+/** Variables that point git at another repository; a push must not inherit them. */
+const GIT_REPO_ENV = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_PREFIX",
+  "GIT_COMMON_DIR",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_NAMESPACE",
+  "GIT_QUARANTINE_PATH",
+];
+
+function pushEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...source, GIT_TERMINAL_PROMPT: "0" };
+  for (const name of GIT_REPO_ENV) delete env[name];
+  return env;
+}
+
+/** The sentence detail for a refusal: its reason, and the check that failed when one did. */
+function landDetail(verdict: LandOutcome): string {
+  const refused = verdict.result !== undefined && !verdict.result.landed ? verdict.result : undefined;
+  const reason = verdict.reason ?? refused?.reason ?? "refused";
+  const check = refused?.failedCheck;
+  return check === undefined ? `not landed: ${reason}` : `not landed: ${reason}: ${check}`;
+}
+
+/**
+ * The dispatcher's lander: push the candidate branch with the dispatcher's
+ * credential, then land that branch. The run never holds this credential.
+ */
+export async function landWithPush(job: Job, options: LanderOptions): Promise<LandOutcome> {
+  const repo = resolveRepo(job.repo, options.cwd);
+  const branch = `job/${job.id}`;
+  const remote = options.remote ?? "origin";
+  const pushed = spawnSync(
+    "git",
+    ["-C", repo, "push", "--quiet", remote, `refs/heads/${branch}:refs/heads/${branch}`],
+    { encoding: "utf8", env: pushEnvironment(options.env ?? process.env) },
+  );
+  if (pushed.error !== undefined || pushed.status !== 0) {
+    const why =
+      pushed.error?.message ?? (pushed.stderr.trim() || `exit ${pushed.status ?? "none"}`);
+    return { landed: false, reason: `push-refused: ${oneLine(why)}` };
+  }
+
+  const result = land({
+    repo,
+    branch,
+    db: options.db ?? join(options.cwd, DEFAULT_LAND_DB),
+    holder: options.holder ?? `session-${job.id}`,
+    base: job.base,
+    remote,
+    now: options.now,
+  });
+  return result.landed
+    ? { landed: true, result }
+    : { landed: false, reason: result.reason, result };
+}
+
 export interface StartOptions {
   /** Issue ids or task file paths, in the order given. */
   issues: readonly string[];
@@ -866,7 +937,7 @@ export async function startSession(options: StartOptions, deps: SessionDeps = {}
             await healLand(refused, job, result.worktree, heals).then(healed, healFailed);
           }
           outcome = verdict.landed ? "landed" : "decision";
-          detail = verdict.landed ? "" : `not landed: ${verdict.reason ?? "refused"}`;
+          detail = verdict.landed ? "" : landDetail(verdict);
         } catch (error) {
           outcome = "decision";
           detail = `not landed: ${error instanceof Error ? error.message : String(error)}`;
