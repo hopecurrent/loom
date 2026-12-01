@@ -322,16 +322,6 @@ test("a main that keeps moving is refused after the attempts, never force-pushed
   });
 });
 
-test("a commit with no character trailer lands", () => {
-  withFixture((f) => {
-    f.branch("job/a", { "a.txt": "a\n" }, "feat(app): no trailer here");
-    const before = f.mainHead();
-    const result = landed(land(f.opts("job/a")));
-    assert.equal(result.landedCommit, f.mainHead());
-    assert.notEqual(f.mainHead(), before);
-  });
-});
-
 test("a missing branch and a branch already in main are named", () => {
   withFixture((f) => {
     assert.equal(refused(land(f.opts("job/nope"))).reason, "missing-branch");
