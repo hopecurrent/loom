@@ -55,8 +55,12 @@ while IFS= read -r file; do
   esac
 done <"$list"
 
-# The terms this desk must not publish: `.sanitize` locally, `SANITIZE_TERMS` in CI.
-if [ -f .sanitize ]; then
+# The terms this desk must not publish: an explicit file, `.sanitize` in the
+# tree, and `SANITIZE_TERMS`. A lander's scratch tree has no `.sanitize`, so the
+# caller names the checkout's file as the second argument.
+if [ -n "${2:-}" ] && [ -f "${2:-}" ]; then
+  sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^#/d' -e '/^$/d' "$2" >>"$terms"
+elif [ -f .sanitize ]; then
   sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^#/d' -e '/^$/d' .sanitize >>"$terms"
 fi
 if [ -n "${SANITIZE_TERMS:-}" ]; then

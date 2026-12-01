@@ -48,8 +48,8 @@ function add(dir: string, file: string, text: string): void {
   git(dir, ["add", "-f", file]);
 }
 
-function run(dir: string, env: NodeJS.ProcessEnv = {}) {
-  return spawnSync("sh", [script, dir], {
+function run(dir: string, env: NodeJS.ProcessEnv = {}, terms?: string) {
+  return spawnSync("sh", terms === undefined ? [script, dir] : [script, dir, terms], {
     encoding: "utf8",
     env: cleanEnv(env),
   });
@@ -111,6 +111,19 @@ test("a term from SANITIZE_TERMS fails", () => {
     const term = `${"com"}mondeal`;
     add(dir, "notes.md", `${term}\n`);
     const ran = run(dir, { SANITIZE_TERMS: `${term}, another` });
+    assert.equal(ran.status, 1);
+    assert.match(ran.stderr, /a term that must not be published/);
+  });
+});
+
+test("an explicit terms file covers a tree with no .sanitize", () => {
+  withRepo((dir) => {
+    const term = `${"D"}awn${" "}Sherman`;
+    add(dir, "notes.md", `${term}\n`);
+    const terms = join(dir, "terms.txt");
+    writeFileSync(terms, `${term}\n`);
+    assert.equal(run(dir).status, 0, "no .sanitize in the tree");
+    const ran = run(dir, {}, terms);
     assert.equal(ran.status, 1);
     assert.match(ran.stderr, /a term that must not be published/);
   });

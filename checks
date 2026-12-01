@@ -6,6 +6,10 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
+# The main checkout, found from git's common directory: a worktree's top is
+# deeper, and a lander's scratch tree has neither the spec nor `.sanitize`.
+repo="$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)"
+
 node --test "test/**/*.test.ts"
 ./node_modules/.bin/eslint .
 ./node_modules/.bin/tsc --noEmit
@@ -16,8 +20,13 @@ node --test "test/**/*.test.ts"
 ./bin/loom issue check plan/issues/*.md
 
 # The tracked tree must hold no secret, no key, and no term this desk must not
-# publish. The terms are local (`.sanitize`, untracked) or in `SANITIZE_TERMS`.
-./scripts/no-secrets.sh .
+# publish. The terms are the main checkout's `.sanitize` (untracked) or
+# `SANITIZE_TERMS`, and the scan reads the tree in front of it.
+if [ -f "$repo/.sanitize" ]; then
+  ./scripts/no-secrets.sh . "$repo/.sanitize"
+else
+  ./scripts/no-secrets.sh .
+fi
 
 # The spec's rules that a program can check: the LANES table against what
 # WORKING.md requires of it, the SPDX line, the lock files, the policy files,
@@ -27,7 +36,6 @@ node --test "test/**/*.test.ts"
 # The spec is a checkout at `spec/` inside the repository, which CI provides and
 # which .gitignore keeps out of the tree. It is not sought beside the checkout:
 # one location, and a missing one means the check did not run.
-repo="$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)"
 spec="$repo/spec"
 if [ ! -e "$spec/.git" ]; then
   echo "checks: no spec at $spec; the standards check cannot run" >&2
