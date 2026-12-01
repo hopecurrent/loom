@@ -16,7 +16,7 @@ owner acknowledges within seven days and sends a fix or a plan.
 
 - the broker, the runner, the lander, and the session in `src/`
 - `checks`, `.loom/checks`, and the hooks in `.githooks/`
-- `scripts/no-secrets.sh` and `.github/identity.sh`
+- `.github/identity.sh`
 - the units and the image in `deploy/`
 
 ## Out of scope
@@ -27,8 +27,9 @@ owner acknowledges within seven days and sends a fix or a plan.
 
 ## What this repository does
 
-- `./checks` runs `scripts/no-secrets.sh` on the tracked tree and fails on a
-  key, a token, a filled-in credential, or a term this desk must not publish.
+- `.githooks/pre-push` runs the org's sanitizer over the tree and the history.
+  It refuses a term this desk must not publish.
+- GitHub push protection refuses a key or a token at the push.
 - `./checks` runs the issue gate on every brief, so a task states how a
   reviewer proves it.
 - `.github/identity.sh` refuses a commit author that the owner has not cleared

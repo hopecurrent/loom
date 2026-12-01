@@ -126,11 +126,14 @@ when it merges (`work-item-file-in-repo`).
 
 - **No secrets in the tree, ever.** The repository is public. Keys live in the
   environment, the provider's secret store, or a job-scoped token. It never lives
-  in a file, a fixture, a log, or a commit. 0013 adds a secret check to the checks
-  script, and it greps the tracked tree for private-key headers, provider token prefixes,
-  filled-in credential assignments, and the internal hostname. A commit that
-  trips it does not land. Deleting a key after committing it is not a fix:
-  rotate it, then scrub the history.
+  in a file, a fixture, a log, or a commit. Two gates own the check, and
+  `./checks` holds no secret scan of its own:
+  - `.githooks/pre-push` runs the org's sanitizer over the tree and the history
+    against `.sanitize`, before a push.
+  - GitHub push protection refuses a key or a token at the push.
+
+  A key committed by mistake stays in the history. Rotate the key, then scrub the
+  history.
 
 - **No writes to a target.** Loom clones, branches `job/<id>`, and lands through
   the gate. It never force-pushes, and a worker never holds a credential that

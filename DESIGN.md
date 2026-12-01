@@ -57,8 +57,9 @@ remote, and the spec checkout.
   from `main` and refuses a diff that touches a policy path.
 - A stale write cannot change a row. The store compares the fence inside the
   write transaction.
-- A secret cannot reach a commit. `scripts/no-secrets.sh` reads the tracked tree
-  and the terms this desk must not publish.
+- No secret reaches the public remote. `.githooks/pre-push` runs the org's
+  sanitizer for the terms this desk must not publish, and GitHub push protection
+  refuses a key or a token.
 - A worker cannot write `main`. It holds no credential for the remote, and the
   lander pushes the only commit that moves `main`.
 - A lock that expires mid-test cannot push. The lander rechecks the lock after
@@ -125,7 +126,7 @@ adapter and nothing else.
 | no more than N runs at once | performance efficiency | `test/session.test.ts` |
 | expiry is inclusive at `until` | functional suitability | `test/core.test.ts` |
 | the brief gate refuses an incomplete file | maintainability | `test/issue.test.ts` |
-| the tree carries no secret | security | `scripts/no-secrets.sh` |
+| the public remote receives no secret | security | `.githooks/pre-push`, push protection |
 
 ## Risks and technical debt
 

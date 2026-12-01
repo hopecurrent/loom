@@ -19,15 +19,6 @@ node --test "test/**/*.test.ts"
 # section is named, not just the first.
 ./bin/loom issue check plan/issues/*.md
 
-# The tracked tree must hold no secret, no key, and no term this desk must not
-# publish. The terms are the main checkout's `.sanitize` (untracked) or
-# `SANITIZE_TERMS`, and the scan reads the tree in front of it.
-if [ -f "$repo/.sanitize" ]; then
-  ./scripts/no-secrets.sh . "$repo/.sanitize"
-else
-  ./scripts/no-secrets.sh .
-fi
-
 # The spec's rules that a program can check: the LANES table against what
 # WORKING.md requires of it, the SPDX line, the lock files, the policy files,
 # the design and security docs. There is no list of accepted faults: a fault
