@@ -8,7 +8,7 @@
  * refused, and every missing section is named.
  */
 
-import { globSync, readFileSync } from "node:fs";
+import { existsSync, globSync, readFileSync } from "node:fs";
 
 /** The sections every new task file must have. `Size` is checked with them. */
 export const SECTIONS = [
@@ -75,18 +75,56 @@ function key(text: string): string {
     .toLowerCase();
 }
 
-/** A fence opens with ``` or ~~~ and closes with the same character, at the same length or longer. */
-function fenceAt(line: string): { char: string; length: number } | null {
-  const match = /^\s*(`{3,}|~{3,})/.exec(line);
+/** A fence opens with three or more backticks or tildes, indented at most three spaces. */
+const OPEN_FENCE = /^( {0,3})(`{3,}|~{3,})(.*)$/;
+/** A fence closes with the same character and no text after it. */
+const CLOSE_FENCE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
+
+function openFence(line: string): { char: string; length: number } | null {
+  const match = OPEN_FENCE.exec(line);
+  if (match === null) return null;
+  const marker = match[2];
+  const info = match[3] ?? "";
+  if (marker[0] === "`" && info.includes("`")) return null;
+  return { char: marker[0], length: marker.length };
+}
+
+function closeFence(line: string): { char: string; length: number } | null {
+  const match = CLOSE_FENCE.exec(line);
   return match === null ? null : { char: match[1][0], length: match[1].length };
+}
+
+/** Text with every HTML comment removed, and whether a comment runs on. */
+function stripComments(line: string, open: boolean): { text: string; open: boolean } {
+  let text = "";
+  let rest = line;
+  let inside = open;
+  while (rest !== "") {
+    if (inside) {
+      const end = rest.indexOf("-->");
+      if (end === -1) return { text, open: true };
+      rest = rest.slice(end + 3);
+      inside = false;
+    } else {
+      const start = rest.indexOf("<!--");
+      if (start === -1) {
+        text += rest;
+        break;
+      }
+      text += rest.slice(0, start);
+      rest = rest.slice(start + 4);
+      inside = true;
+    }
+  }
+  return { text, open: inside };
 }
 
 /**
  * Split a markdown file into headings and the text under each.
  *
- * A heading in a fence or an HTML comment is not a heading. A body runs to the
- * next heading of the same level or higher, so a `###` sub-heading belongs to
- * the section that contains it.
+ * A heading in a fence or an HTML comment is not a heading. A canonical
+ * section is a `##` heading, so a `###` sub-heading belongs to the section
+ * that contains it and cannot stand in for one.
  */
 function readHeadings(markdown: string): Heading[] {
   const lines = markdown.split(/\r?\n/);
@@ -95,27 +133,21 @@ function readHeadings(markdown: string): Heading[] {
   let comment = false;
 
   for (const [line, value] of lines.entries()) {
-    const marker = fenceAt(value);
     if (fence !== null) {
-      if (marker !== null && marker.char === fence.char && marker.length >= fence.length) {
+      const close = closeFence(value);
+      if (close !== null && close.char === fence.char && close.length >= fence.length) {
         fence = null;
       }
       continue;
     }
-    if (marker !== null) {
-      fence = marker;
+    const stripped = stripComments(value, comment);
+    comment = stripped.open;
+    const open = openFence(stripped.text);
+    if (open !== null) {
+      fence = open;
       continue;
     }
-    if (comment) {
-      if (value.includes("-->")) comment = false;
-      continue;
-    }
-    const opened = value.indexOf("<!--");
-    if (opened !== -1) {
-      if (value.indexOf("-->", opened + 4) === -1) comment = true;
-      continue;
-    }
-    const match = /^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/.exec(value);
+    const match = /^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/.exec(stripped.text);
     if (match) found.push({ line, level: match[1].length, text: match[2].trim() });
   }
 
@@ -130,16 +162,16 @@ function readHeadings(markdown: string): Heading[] {
     return {
       text: heading.text,
       level: heading.level,
-      canonical: ALIASES.get(key(heading.text)) ?? null,
+      canonical: heading.level === 2 ? (ALIASES.get(key(heading.text)) ?? null) : null,
       body: lines.slice(heading.line + 1, end).join("\n").trim(),
     };
   });
 }
 
-/** A size is a `## Size` heading or a `size:` line in the front matter, nowhere else. */
+/** A size is a `size: S` line in the front matter, nowhere else. */
 function declaresSize(markdown: string): boolean {
   const front = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(markdown);
-  return front !== null && /^\s*size\s*:\s*\S+\s*$/im.test(front[1] ?? "");
+  return front !== null && /^\s*size\s*:\s*[SML]\s*$/im.test(front[1] ?? "");
 }
 
 /** Normalise a verification body so `tests pass`, `The tests pass.` match. */
@@ -156,39 +188,32 @@ function verificationWords(body: string): string {
     .replace(/^(?:(?:the|all|our|these|those)\s+)+/, "");
 }
 
-const TEST_WORDS = new Set(["test", "tests", "suite", "run"]);
-const PASS_WORDS = new Set(["pass", "passes", "green", "succeed", "succeeds"]);
-const FILLER_WORDS = new Set([
-  "the",
-  "all",
-  "our",
-  "these",
-  "those",
-  "are",
-  "is",
-  "still",
-  "now",
-  "locally",
-  "here",
-  "and",
-  "they",
-  "it",
-  "works",
-]);
+/** Something a person can run: a code span, a fence, a script, or a loom command. */
+const NAMED_COMMAND =
+  /```|`[^`]+`|(?:^|[\s"'(])(?:\.{1,2}\/)?[\w.-]+\.(?:ts|tsx|js|mjs|sh|py|md|json|ya?ml)\b|\bnode\s+--?test\b|\bnpm\s+(?:ci|test|run)\b|\bloom\s+\w+\b|\bpytest\b|\bcargo\s+\w+\b/;
 
-/** What is wrong with a verification body, or null when it says what runs. */
+/** A body made only of test and pass words, so it says nothing about what runs. */
+function bareTestClaim(body: string): boolean {
+  const tokens = verificationWords(body).split(" ").filter((token) => token !== "");
+  if (tokens.length === 0 || tokens.length > 8) return false;
+  const test = new Set(["test", "tests", "suite", "run"]);
+  const pass = new Set(["pass", "passes", "passing", "passed", "green", "succeed", "succeeds", "ok"]);
+  const filler = new Set(["the", "all", "our", "these", "those", "are", "is", "still", "now", "locally", "here", "and", "they", "it", "works"]);
+  return (
+    tokens.every((token) => test.has(token) || pass.has(token) || filler.has(token)) &&
+    tokens.some((token) => test.has(token)) &&
+    tokens.some((token) => pass.has(token))
+  );
+}
+
+/** What is wrong with a verification body, or null when it names what runs. */
 function verificationProblem(body: string): string | null {
-  const words = verificationWords(body);
-  if (words === "") return "Verification is empty; say what runs";
-  const tokens = words.split(" ").filter((token) => token !== "");
-  const bare =
-    tokens.length > 0 &&
-    tokens.length <= 8 &&
-    tokens.every((token) => TEST_WORDS.has(token) || PASS_WORDS.has(token) || FILLER_WORDS.has(token)) &&
-    tokens.some((token) => TEST_WORDS.has(token)) &&
-    tokens.some((token) => PASS_WORDS.has(token));
-  if (bare) {
+  if (verificationWords(body) === "") return "Verification is empty; say what runs";
+  if (bareTestClaim(body)) {
     return 'Verification says only "tests pass"; say what runs and what it proves';
+  }
+  if (!NAMED_COMMAND.test(body)) {
+    return "Verification names no command or file; say what runs";
   }
   return null;
 }
@@ -239,13 +264,28 @@ export function parseIssue(markdown: string): IssueReport {
   // states Goal is complete in that shape; a file that does not must state a
   // size, either as a heading or in its metadata.
   const hasGoal = (sections.Goal ?? "").trim() !== "";
-  const hasSize = (sections.Size ?? "").trim() !== "" || declaresSize(markdown);
-  if (!hasGoal && !hasSize) {
+  const sizeHeading = sections.Size;
+  const sizeValue = sizeHeading === undefined ? "" : sizeHeading.trim();
+  const hasSize = sizeValue !== "" ? /^[SML]$/i.test(sizeValue) : declaresSize(markdown);
+  let fifthOk = true;
+  if (sizeValue !== "" && !hasSize) {
+    problems.push("Size must be S, M, or L");
+    fifthOk = false;
+  }
+  if ((seen.get("Size") ?? 0) > 1) {
+    problems.push("duplicate Size");
+    fifthOk = false;
+  }
+  if ((seen.get("Goal") ?? 0) > 1) {
+    problems.push("duplicate Goal");
+    fifthOk = false;
+  }
+  if (!hasGoal && !hasSize && !problems.some((problem) => problem.startsWith("Size"))) {
     missing.push("Size");
     problems.push("missing Size");
   }
 
-  const ok = missing.length === 0 && invalid.length === 0;
+  const ok = missing.length === 0 && invalid.length === 0 && fifthOk;
   return {
     ok,
     valid: ok,
@@ -298,10 +338,11 @@ export interface IssueDeps {
 function files(patterns: readonly string[]): string[] {
   const found: string[] = [];
   for (const pattern of patterns) {
-    if (/[*?[\]]/.test(pattern)) {
+    if (existsSync(pattern)) {
+      found.push(pattern);
+    } else if (/[*?[\]]/.test(pattern)) {
       const matches = globSync(pattern).sort();
-      if (matches.length > 0) found.push(...matches);
-      else found.push(pattern);
+      found.push(...(matches.length > 0 ? matches : [pattern]));
     } else {
       found.push(pattern);
     }

@@ -48,8 +48,8 @@ The expiry refuses a heartbeat exactly at `until`.
 
 ## Verification
 
-`node --test test/core.test.ts` passes with the Rust tests' names.
-`expiry_is_inclusive_at_the_boundary` runs a heartbeat exactly at `until` and expects a refusal.
+`node --test test/core.test.ts test/store.test.ts` passes.
+`a_heartbeat_exactly_at_the_deadline_is_refused` covers the boundary in `test/store.test.ts`.
 
 ## Non-goals
 

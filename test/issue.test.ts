@@ -239,3 +239,63 @@ test("the command refuses a Seam-only file", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a closing fence with trailing text or deep indent does not close", () => {
+  for (const close of ["``` not a close", "    ```"]) {
+    const text = `# Task: x\n\n\`\`\`\n${close}\n## Definition of done\nx\n## Verification\n./checks\n## Non-goals\nx\n## Surface delta\nx\n## Size\nS\n\`\`\`\n`;
+    const report = checkIssue(text);
+    assert.equal(report.ok, false, close);
+    assert.ok(report.missing.includes("Definition of done"));
+  }
+});
+
+test("a second HTML comment on one line still hides its headings", () => {
+  const text = "# Task: x\n\n<!-- a --> <!--\n## Definition of done\nx\n## Verification\n./checks\n-->\n";
+  const report = checkIssue(text);
+  assert.equal(report.ok, false);
+  assert.ok(report.missing.includes("Definition of done"));
+});
+
+test("test-and-pass variants with no command are refused", () => {
+  for (const text of ["tests passing", "all tests passed", "tests ok", "green", "TBD", "see above", "it works"]) {
+    const report = checkIssue(brief({ ...GOOD, Verification: text }));
+    assert.equal(report.ok, false, text);
+  }
+});
+
+test("a required section is a level-two heading", () => {
+  const text =
+    "# Task: x\n\n### Definition of done\nx\n### Verification\n`./checks`\n### Non-goals\nx\n### Surface delta\nx\n### Size\nS\n";
+  const report = checkIssue(text);
+  assert.equal(report.ok, false);
+  assert.ok(report.missing.includes("Definition of done"));
+});
+
+test("a size heading must be S, M, or L", () => {
+  const report = checkIssue(brief({ ...GOOD, Size: "TBD" }));
+  assert.equal(report.ok, false);
+  assert.match(report.problems.join("\n"), /Size must be S, M, or L/);
+});
+
+test("a duplicate Size is refused", () => {
+  const report = checkIssue(`${brief(GOOD)}\n## Size\n\nM\n`);
+  assert.equal(report.ok, false);
+  assert.match(report.problems.join("\n"), /duplicate Size/);
+});
+
+test("a glob character in a real filename is read literally", () => {
+  const dir = mkdtempSync(join(tmpdir(), "loom-issue-glob-"));
+  try {
+    writeFileSync(join(dir, "a[1].md"), "# t\n");
+    writeFileSync(join(dir, "a1.md"), brief(GOOD));
+    const err: string[] = [];
+    const status = issueCommand(["check", join(dir, "a[1].md")], {
+      out: () => undefined,
+      err: (line) => err.push(line),
+    });
+    assert.equal(status, 1);
+    assert.match(err.join("\n"), /a\[1\]\.md/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

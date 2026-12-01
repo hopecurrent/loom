@@ -58,7 +58,7 @@ something
 
 ## Verification
 
-./checks
+\`./checks\`
 
 ## Non-goals
 

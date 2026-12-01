@@ -60,7 +60,7 @@ const ISSUE = `# 0099. Thing
 
 ## Verification
 
-./checks
+\`./checks\`
 
 ## Non-goals
 
@@ -399,7 +399,7 @@ const BRIEF_FOR_RUN = `# 0099. Thing
 
 ## Verification
 
-./checks
+\`./checks\`
 
 ## Non-goals
 
