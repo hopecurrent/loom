@@ -97,6 +97,8 @@ export type LandResult =
       detail: string;
       failedCheck?: string;
       testedTree?: string;
+      /** The whole output of the failing check, for a caller that wants more than `detail`. */
+      output?: string;
     };
 
 /** One row of the lander's record. */
@@ -133,6 +135,12 @@ export interface LandOptions {
   maxAttempts?: number;
   /** Per-check timeout. */
   checkTimeoutMs?: number;
+  /**
+   * Extra files this land refuses a diff to touch, on top of `POLICY_PATHS`.
+   * Called with the base commit and the branch head; returns the offending
+   * files. The fix loop uses it so a fix run cannot change the test setup.
+   */
+  guard?: (diff: { repo: string; base: string; head: string }) => string[];
   /** Runs after the checks pass and before the push. Tests move `main` here. */
   beforePush?: () => void;
 }
@@ -423,6 +431,7 @@ export function land(options: LandOptions): LandResult {
       testedTree?: string;
       passed?: string[];
       failedCheck?: string;
+      output?: string;
     } = {},
   ): LandResult => {
     db.record(options.now(), lockId, branch, "rejected", { reason, detail, ...extra });
@@ -433,6 +442,7 @@ export function land(options: LandOptions): LandResult {
       detail,
       ...(extra.failedCheck === undefined ? {} : { failedCheck: extra.failedCheck }),
       ...(extra.testedTree === undefined ? {} : { testedTree: extra.testedTree }),
+      ...(extra.output === undefined ? {} : { output: extra.output }),
     };
   };
 
@@ -472,6 +482,15 @@ export function land(options: LandOptions): LandResult {
         return reject(
           "policy",
           `the diff touches policy, which a candidate may not change: ${touched.join(", ")}`,
+          { baseCommit },
+        );
+      }
+
+      const guarded = options.guard?.({ repo: options.repo, base: baseCommit, head }) ?? [];
+      if (guarded.length > 0) {
+        return reject(
+          "policy",
+          `the diff touches files this land refuses: ${guarded.join(", ")}`,
           { baseCommit },
         );
       }
@@ -528,10 +547,11 @@ export function land(options: LandOptions): LandResult {
           timeout: options.checkTimeoutMs ?? 30 * 60 * 1000,
         });
         if (ran.status !== 0) {
+          const output = `${ran.stdout}${ran.stderr}`;
           return reject(
             "checks-failed",
-            `check failed: ${check}\n${tail(`${ran.stdout}${ran.stderr}`)}`,
-            { baseCommit, testedTree, passed, failedCheck: check },
+            `check failed: ${check}\n${tail(output)}`,
+            { baseCommit, testedTree, passed, failedCheck: check, output },
           );
         }
         passed.push(check);

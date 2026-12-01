@@ -1,0 +1,374 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import {
+  failureFromLand,
+  failureFromRun,
+  FixDb,
+  fixGuard,
+  fixJobId,
+  fixTaskText,
+  landFix,
+  MAX_FIX_ATTEMPTS,
+  NEEDS_HUMAN,
+  onFailure,
+  OUTPUT_LINES,
+  tailLines,
+} from "../src/fix.ts";
+import type { Failure, FixDeps } from "../src/fix.ts";
+import { land } from "../src/land.ts";
+import type { LandResult } from "../src/land.ts";
+import type { RunOutcome } from "../src/runner.ts";
+import { Store } from "../src/store.ts";
+import type { Job } from "../src/core/index.ts";
+
+/**
+ * The fix loop turns a red head into one task, twice at most. Every test that
+ * touches git builds a real origin in a temp directory; the question each asks
+ * is what the store holds and where `main` is afterwards.
+ */
+
+function git(cwd: string, ...args: string[]): string {
+  const env = { ...process.env };
+  for (const name of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"]) delete env[name];
+  const ran = spawnSync(
+    "git",
+    ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args],
+    { cwd, encoding: "utf8", env },
+  );
+  if (ran.status !== 0) throw new Error(`git ${args.join(" ")}: ${ran.stderr}`);
+  return ran.stdout.trim();
+}
+
+const TRAILER = "\n\ncharacter: flax";
+
+/** The check prints 300 numbered lines and fails if `bad.txt` exists. */
+const CHECKS = "sh -c 'seq 1 300; test ! -e bad.txt'\n";
+
+const ISSUE = `# 0099. Thing
+
+## Definition of done
+
+- [ ] \`bad.txt\` does not exist
+- [ ] the thing works
+
+## Verification
+
+./checks
+`;
+
+interface Fixture {
+  dir: string;
+  origin: string;
+  lander: string;
+  /** Push a branch cut from `from` (default origin/main) with `files`; returns the head. */
+  push: (branch: string, files: Record<string, string>, from?: string) => string;
+  landOptions: (branch: string) => Parameters<typeof land>[0];
+}
+
+function withFixture(fn: (f: Fixture) => void | Promise<void>): void | Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), "loom-fix-test-"));
+  const origin = join(dir, "origin.git");
+  git(dir, "init", "--quiet", "--bare", "-b", "main", origin);
+  const seed = join(dir, "seed");
+  git(dir, "clone", "--quiet", origin, seed);
+  git(seed, "checkout", "--quiet", "-b", "main");
+  const write = (clone: string, files: Record<string, string>, message: string): string => {
+    for (const [path, body] of Object.entries(files)) {
+      mkdirSync(dirname(join(clone, path)), { recursive: true });
+      writeFileSync(join(clone, path), body);
+    }
+    git(clone, "add", "-A");
+    git(clone, "commit", "--quiet", "-m", message);
+    return git(clone, "rev-parse", "HEAD");
+  };
+  write(seed, { ".loom/checks": CHECKS, "README.md": "app\n", "eslint.config.mjs": "export default [];\n" }, `chore: start${TRAILER}`);
+  git(seed, "push", "--quiet", "origin", "main");
+  const lander = join(dir, "lander");
+  git(dir, "clone", "--quiet", origin, lander);
+
+  let n = 0;
+  const fixture: Fixture = {
+    dir,
+    origin,
+    lander,
+    push: (branch, files, from = "origin/main") => {
+      n += 1;
+      const clone = join(dir, `agent-${n}`);
+      git(dir, "clone", "--quiet", origin, clone);
+      git(clone, "checkout", "--quiet", "-B", branch, from);
+      const sha = write(clone, files, `feat: change${TRAILER}`);
+      git(clone, "push", "--quiet", "origin", `${branch}:${branch}`);
+      return sha;
+    },
+    landOptions: (branch) => ({
+      repo: lander,
+      branch,
+      db: join(dir, "land.db"),
+      holder: "test-lander",
+      character: "flax",
+      now: () => 1_000,
+    }),
+  };
+  const done = (): void => rmSync(dir, { recursive: true, force: true });
+  let result: void | Promise<void>;
+  try {
+    result = fn(fixture);
+  } catch (error) {
+    done();
+    throw error;
+  }
+  return Promise.resolve(result).finally(done);
+}
+
+function failure(extra: Partial<Failure> = {}): Failure {
+  return {
+    issue: "0099-thing",
+    repo: "app",
+    branch: "job/0099",
+    head: "a".repeat(40),
+    command: "./checks",
+    output: "boom\n",
+    ...extra,
+  };
+}
+
+function withLoop(fn: (deps: FixDeps, store: Store, db: FixDb, dir: string) => Promise<void>): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), "loom-fix-loop-"));
+  const store = Store.open(join(dir, "loom.db"));
+  const db = FixDb.open(join(dir, "fix.db"));
+  let clock = 5_000;
+  const deps: FixDeps = { jobs: store, db, now: () => (clock += 1), cwd: dir };
+  return fn(deps, store, db, dir).finally(() => {
+    db.close();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+}
+
+test("tailLines keeps the last N lines and drops the trailing newline", () => {
+  assert.equal(tailLines("a\nb\nc\n", 2), "b\nc");
+  assert.equal(tailLines("a\nb", 5), "a\nb");
+  const many = Array.from({ length: 500 }, (_, i) => `line ${i + 1}`).join("\n");
+  const kept = tailLines(many).split("\n");
+  assert.equal(kept.length, OUTPUT_LINES);
+  assert.equal(kept[0], "line 301");
+  assert.equal(kept.at(-1), "line 500");
+});
+
+test("a red land on a fixture becomes a task with the command, the last 200 lines and the definition of done", async () => {
+  await withFixture(async (f) => {
+    const head = f.push("job/0099", { "bad.txt": "x\n" });
+    const result = land(f.landOptions("job/0099"));
+    assert.equal(result.landed, false);
+    const red = failureFromLand(result, { issue: "0099-thing", repo: "app", head });
+    assert.ok(red, "a failed check is a failure the loop takes");
+    assert.equal(red.command, "sh -c 'seq 1 300; test ! -e bad.txt'");
+
+    await withLoop(async (deps, store) => {
+      const made = await onFailure(red, ISSUE, deps);
+      assert.equal(made.kind, "enqueued");
+      if (made.kind !== "enqueued") return;
+      const text = readFileSync(made.taskPath, "utf8");
+
+      assert.match(text, /^# Fix 0099-thing: attempt 1 of 2/);
+      assert.ok(text.includes("job/0099"), "the branch");
+      assert.ok(text.includes(head), "the failed head");
+      assert.ok(text.includes("sh -c 'seq 1 300; test ! -e bad.txt'"), "the failing command");
+      assert.ok(/^300$/m.test(text) && /^101$/m.test(text), "the tail of the output");
+      assert.ok(!/^100$/m.test(text), "and not more than 200 lines of it");
+      assert.ok(text.includes("- [ ] `bad.txt` does not exist"), "the definition of done");
+      assert.ok(!text.includes("./checks\n"), "and not the rest of the brief");
+      assert.match(text, /checks belong to the repository, not to this fix/);
+      assert.ok(text.includes(".loom/checks"));
+
+      // The job continues the failed head and runs ahead of ordinary work.
+      assert.equal(made.job.base, head);
+      assert.equal(made.job.task, made.taskPath);
+      assert.equal(made.job.priority, 100);
+      assert.equal(made.job.id, fixJobId("0099-thing", head));
+      assert.equal((await store.jobs()).length, 1);
+    });
+  });
+});
+
+test("fixTaskText is a pure function of the failure", () => {
+  assert.equal(fixTaskText(failure(), ISSUE, 1), fixTaskText(failure(), ISSUE, 1));
+  assert.notEqual(fixTaskText(failure(), ISSUE, 1), fixTaskText(failure(), ISSUE, 2));
+});
+
+test("a brief with no definition of done is carried whole", () => {
+  const legacy = "# Task\n\n## What to build\n\n- the thing\n";
+  assert.ok(fixTaskText(failure(), legacy, 1).includes("- the thing"));
+});
+
+test("a land that failed for another reason is not a failure the loop takes", () => {
+  const landed = (reason: string): LandResult => ({
+    landed: false,
+    branch: "job/x",
+    reason: reason as never,
+    detail: "d",
+  });
+  for (const reason of ["locked", "lock-lost", "moved", "push-refused", "missing-branch", "nothing-to-land", "no-checks"]) {
+    assert.equal(failureFromLand(landed(reason), { issue: "i", repo: "r", head: "h" }), undefined, reason);
+  }
+  assert.ok(failureFromLand(landed("policy"), { issue: "i", repo: "r", head: "h" }));
+});
+
+test("one fix task per failed head: the same failure twice is one task", async () => {
+  await withLoop(async (deps, store, db) => {
+    const first = await onFailure(failure(), ISSUE, deps);
+    const again = await onFailure(failure(), ISSUE, deps);
+    assert.equal(first.kind, "enqueued");
+    assert.equal(again.kind, "duplicate");
+    if (first.kind !== "enqueued" || again.kind !== "duplicate") return;
+    assert.equal(again.job.id, first.job.id);
+    assert.equal((await store.jobs()).length, 1);
+    assert.equal(db.attempts("app", "0099-thing").length, 1, "a replay is not a second attempt");
+    const events = (await store.events(0)).filter((e) => e.kind === "job.queued");
+    assert.equal(events.length, 1);
+  });
+});
+
+test("a replay after a crash between the count and the enqueue still enqueues", async () => {
+  await withLoop(async (deps, store, db) => {
+    db.decide("app", "0099-thing", failure().head, 1);
+    assert.equal((await store.jobs()).length, 0, "the task was never enqueued");
+    const result = await onFailure(failure(), ISSUE, deps);
+    assert.equal(result.kind, "duplicate");
+    assert.equal((await store.jobs()).length, 1);
+  });
+});
+
+test("two attempts, then needs:human, and never a third task", async () => {
+  await withLoop(async (deps, store, db) => {
+    const heads = ["1", "2", "3", "4"].map((c) => c.repeat(40));
+    const results = [];
+    for (const head of heads) results.push(await onFailure(failure({ head }), ISSUE, deps));
+
+    assert.deepEqual(results.map((r) => r.kind), ["enqueued", "enqueued", "needs-human", "needs-human"]);
+    const third = results[2];
+    const fourth = results[3];
+    assert.ok(third?.kind === "needs-human" && third.labelled && third.attempts === MAX_FIX_ATTEMPTS);
+    assert.ok(fourth?.kind === "needs-human" && !fourth.labelled, "the label is written once");
+
+    assert.equal((await store.jobs()).length, MAX_FIX_ATTEMPTS);
+    assert.deepEqual(db.labels("app", "0099-thing"), [NEEDS_HUMAN]);
+    assert.deepEqual(db.attempts("app", "0099-thing").map((a) => a.attempt), [1, 2]);
+  });
+});
+
+test("attempts are per issue: another issue on the same repository starts at one", async () => {
+  await withLoop(async (deps, _store, db) => {
+    await onFailure(failure({ head: "1".repeat(40) }), ISSUE, deps);
+    await onFailure(failure({ head: "2".repeat(40) }), ISSUE, deps);
+    const other = await onFailure(failure({ issue: "0100-other", head: "3".repeat(40) }), ISSUE, deps);
+    assert.equal(other.kind, "enqueued");
+    assert.deepEqual(db.labels("app", "0100-other"), []);
+  });
+});
+
+test("the count survives a reopened database", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "loom-fix-db-"));
+  try {
+    const path = join(dir, "fix.db");
+    let db = FixDb.open(path);
+    db.decide("app", "i", "1".repeat(40), 1);
+    db.decide("app", "i", "2".repeat(40), 2);
+    db.close();
+    db = FixDb.open(path);
+    const third = db.decide("app", "i", "3".repeat(40), 3);
+    db.close();
+    assert.equal(third.kind, "needs-human");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a failed run becomes a failure carrying its log, on the head it left", () => {
+  const dir = mkdtempSync(join(tmpdir(), "loom-fix-run-"));
+  try {
+    const logPath = join(dir, "run.log");
+    writeFileSync(logPath, "loom: run x\nagent said no\n");
+    const job: Job = {
+      id: "x", source: "s", repo: "app", base: "b".repeat(40), task: "t", agent: "a",
+      priority: 0, attempts: 1, maxAttempts: 2, fence: 1, state: "failed", createdAt: 0, updatedAt: 0,
+    };
+    const outcome = {
+      jobId: "x", outcome: "failed", worktree: join(dir, "missing"), branch: "job/x", logPath,
+    } as RunOutcome;
+    const red = failureFromRun(outcome, job, { issue: "0099-thing", command: "agent" });
+    assert.ok(red);
+    assert.equal(red.head, job.base, "no worktree, so the base");
+    assert.equal(red.branch, "job/x");
+    assert.match(red.output, /agent said no/);
+    assert.equal(failureFromRun({ ...outcome, outcome: "succeeded" }, job, { issue: "i", command: "c" }), undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a fix diff that touches the checks or the test configuration is refused by the land", async () => {
+  await withFixture((f) => {
+    const failed = f.push("job/0099", { "bad.txt": "x\n" });
+    const cases: Record<string, Record<string, string>> = {
+      ".loom/checks": { ".loom/checks": "true\n" },
+      "eslint.config.mjs": { "eslint.config.mjs": "export default [{ignores:['**']}];\n" },
+      "sub/jest.config.js": { "sub/jest.config.js": "module.exports = {};\n" },
+      "tsconfig.json": { "tsconfig.json": "{}\n" },
+    };
+    for (const [name, files] of Object.entries(cases)) {
+      const branch = `job/fix-${name.replace(/[^a-z]/gi, "")}`;
+      f.push(branch, { "bad.txt": "x\n", ...files }, "origin/job/0099");
+      // The fix removes the failure, and also weakens the bar.
+      const clone = join(f.dir, "fixer");
+      rmSync(clone, { recursive: true, force: true });
+      git(f.dir, "clone", "--quiet", f.origin, clone);
+      git(clone, "checkout", "--quiet", "-B", branch, `origin/${branch}`);
+      git(clone, "rm", "--quiet", "bad.txt");
+      git(clone, "commit", "--quiet", "-m", `fix: remove it${TRAILER}`);
+      git(clone, "push", "--quiet", "origin", branch);
+
+      const result = landFix(f.landOptions(branch), failed);
+      assert.equal(result.landed, false, name);
+      if (result.landed) return;
+      assert.equal(result.reason, "policy", name);
+      assert.ok(result.detail.includes(name), `${name} is named: ${result.detail}`);
+    }
+    assert.equal(git(f.origin, "show", "main:.loom/checks"), CHECKS.trim());
+  });
+});
+
+test("a fix that only changes code lands, and the original work's own config edits are not held against it", async () => {
+  await withFixture((f) => {
+    // The first attempt edited tsconfig.json and left bad.txt behind.
+    const failed = f.push("job/0099", { "bad.txt": "x\n", "tsconfig.json": "{}\n" });
+    const clone = join(f.dir, "fixer");
+    git(f.dir, "clone", "--quiet", f.origin, clone);
+    git(clone, "checkout", "--quiet", "-B", "job/0099", "origin/job/0099");
+    git(clone, "rm", "--quiet", "bad.txt");
+    git(clone, "commit", "--quiet", "-m", `fix: remove it${TRAILER}`);
+    git(clone, "push", "--quiet", "origin", "job/0099");
+
+    // Plain land, with no guard but the repository's own policy, lands it:
+    // tsconfig.json is not in POLICY_PATHS. The fix guard looks only at the fix.
+    const result = landFix(f.landOptions("job/0099"), failed);
+    assert.equal(result.landed, true, JSON.stringify(result));
+  });
+});
+
+test("the guard falls back to the whole diff when the failed head is not an ancestor", async () => {
+  await withFixture((f) => {
+    f.push("job/0099", { "tsconfig.json": "{}\n" });
+    const files = fixGuard("0".repeat(40))({
+      repo: f.lander,
+      base: git(f.lander, "rev-parse", "origin/main"),
+      head: (git(f.lander, "fetch", "--quiet"), git(f.lander, "rev-parse", "origin/job/0099")),
+    });
+    assert.deepEqual(files, ["tsconfig.json"]);
+  });
+});
