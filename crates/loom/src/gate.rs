@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! The gate: merge one candidate onto the current `main`, run the repository's
 //! own bar in the merged tree, and land only the tree that passed.
 //!

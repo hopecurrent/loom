@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! The gate against a real repository.
 //!
 //! The fixture is the case the spec promises to handle: two branches that each

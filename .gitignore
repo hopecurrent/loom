@@ -10,6 +10,7 @@ __pycache__/
 .repos/
 .attic/
 references/*.txt
+/spec
 node_modules/
 var/
 .sanitize*

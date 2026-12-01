@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! The fleet as an MCP server, for a session or a model.
 //!
 //! Same store as the HTTP door and the command line, one JSON object per line

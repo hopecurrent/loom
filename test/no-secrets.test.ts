@@ -10,8 +10,26 @@ import test from "node:test";
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const script = join(root, "scripts/no-secrets.sh");
 
+const REPO_ENV = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_COMMON_DIR",
+  "GIT_PREFIX",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_NAMESPACE",
+  "GIT_QUARANTINE_PATH",
+];
+
+function cleanEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, ...extra };
+  for (const name of REPO_ENV) delete env[name];
+  return env;
+}
+
 function git(dir: string, args: readonly string[]): void {
-  const ran = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+  const ran = spawnSync("git", args, { cwd: dir, encoding: "utf8", env: cleanEnv() });
   assert.equal(ran.status, 0, ran.stderr);
 }
 
@@ -33,7 +51,7 @@ function add(dir: string, file: string, text: string): void {
 function run(dir: string, env: NodeJS.ProcessEnv = {}) {
   return spawnSync("sh", [script, dir], {
     encoding: "utf8",
-    env: { ...process.env, ...env },
+    env: cleanEnv(env),
   });
 }
 

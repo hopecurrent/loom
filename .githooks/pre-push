@@ -7,7 +7,7 @@ case "$url" in
   *github.com[:/]hopecurrent/*) ;;
   *) exit 0 ;;
 esac
-spec="$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)/../spec"
+spec="$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)/spec"
 # A hook is handed GIT_DIR, and `git -C` cannot point away from the repository
 # that variable names (`spec/docs/08-things-that-bite.md`). The spec is read
 # with that environment cleared, or every push from a worktree refuses.

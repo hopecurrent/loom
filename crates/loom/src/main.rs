@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Proprietary
 mod api;
 mod gate;
 mod mcp;

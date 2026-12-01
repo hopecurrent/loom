@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! The fleet's memory: jobs, leases, and an append-only event log in SQLite.
 //!
 //! One writer owns this store. Selection happens in Rust (`loom_core::pick`)

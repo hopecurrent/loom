@@ -16,6 +16,11 @@ set -euo pipefail
 root="${1:-.}"
 cd "$root"
 
+# A hook hands git GIT_DIR and friends. They point at the repository that ran the
+# hook, not at the tree named by the argument, so clear them before every read.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX \
+  GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_QUARANTINE_PATH
+
 fail=0
 list="$(mktemp -t loom-files)"
 terms="$(mktemp -t loom-terms)"

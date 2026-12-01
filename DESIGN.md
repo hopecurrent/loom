@@ -1,0 +1,149 @@
+# Design
+
+Loom turns a queue of task files into tested branches on `main`. It records what
+each run cost and never lands a tree it did not build.
+
+## Introduction and goals
+
+The owner hands over a batch of tasks and reads one sentence at the end. Loom
+does that on one machine, with no forge in the loop and no server to patch.
+
+Goals:
+
+- a task is a markdown brief, and a run is one agent in one worktree;
+- a land merges `main` into a branch and runs the repository's own checks on the
+  merged tree;
+- every run writes a cost row;
+- a red run or a red land becomes one new task, twice at most.
+
+## Constraints
+
+- The target repository owns its checks. Loom runs them and defines none.
+- The store has one writer, and every write carries the fence its claim gave it.
+- One lander at a time, and the lander never force-pushes.
+- Node 24 runs the sources, with no build step.
+- The Rust crates stay as the reference the TypeScript ports came from.
+
+## Context and scope
+
+Outside Loom sit the owner's terminal, a git remote, the agent command, and
+the spec checkout at `spec/`.
+
+Inside Loom live the core, the store, the runner, the lander, the session, the
+fix loop, and the command line.
+
+## Solution strategy
+
+Loom uses ports and adapters. The core holds the rules and takes `now` as an
+argument. An adapter supplies every need at the edge, so the behaviour below
+never asks where a value came from.
+
+| part | job | pattern |
+| --- | --- | --- |
+| core | states, fence, expiry, selection | pure functions |
+| store | custody and the event log | one writer and one transaction |
+| runner | one job in one worktree | child process in its own group |
+| land | merge, test, push | one lock and one candidate |
+| session | a batch under a limit | semaphore |
+| fix | a red run to a new task | idempotent task with a cap |
+| command line | the only door today | thin adapter |
+
+### Threat model
+
+The trust boundaries are the agent subprocess, the target repository, the git
+remote, and the spec checkout.
+
+- A candidate that edits its own checks cannot land. `loom land` reads the checks
+  from `main` and refuses a diff that touches a policy path.
+- A stale write cannot change a row. The store compares the fence inside the
+  write transaction.
+- A secret cannot reach a commit. `scripts/no-secrets.sh` reads the tracked tree
+  and the terms this desk must not publish.
+- A worker cannot write `main`. It holds no credential for the remote, and the
+  lander pushes the only commit that moves `main`.
+- A lock that expires mid-test cannot push. The lander rechecks the lock after
+  the checks and before the push.
+
+Today the design excludes more than one tenant, the MCP door, and a credential
+that can push `main` from a worker.
+
+## Building block view
+
+| port | what the core needs | adapter today |
+| --- | --- | --- |
+| Jobs | durable, single-writer custody | SQLite at `var/loom.db` |
+| Cost | one row per spend | the ledger tables |
+| Clock | the current time as an argument | `Date.now` at the command line |
+| Notify | one sentence out | a file under `var/sessions` |
+| Repo | fetch, merge, read a file at a ref, push | the `git` command |
+| Workspace | one directory per run | `var/worktrees/<id>` |
+| Runner | a command in a checkout | `AGENT_CMD` |
+
+## Runtime view
+
+1. `loom enqueue` writes a queued job.
+2. `loom run` claims the job, and the claim advances the fence.
+3. The runner creates a worktree, runs `AGENT_CMD`, and writes a log.
+4. A success leaves branch `job/<id>`. A failure becomes a fix task.
+5. `loom land` merges `main` into the branch and runs `.loom/checks` from `main`.
+6. A green tree pushes to `main`. A red tree pushes nothing and records the
+   failing check.
+
+## Deployment view
+
+Today the owner's machine runs the broker, the runner, and the lander. The
+durable state is one SQLite file and the git remote. `deploy/` holds a systemd
+unit and a worker image for a Linux box. A sandbox would replace the runner
+adapter and nothing else.
+
+## Crosscutting concepts
+
+- **The clock is an argument.** The core and the store take `now`. Only the
+  command line reads the clock.
+- **The fence.** Every write carries the fence its claim gave it, and the store
+  refuses a stale one.
+- **Policy paths.** A candidate may not edit `.loom/`, `.github/workflows/`, or
+  `checks`. The lander refuses a diff that touches one.
+- **Recording, not judging.** Loom records what ran and what it cost. It does
+  not decide whether the work is good.
+
+## Architecture decisions
+
+- Read the checks from `main`, never from the candidate.
+- Land the tree the checks saw. A moved `main` goes back through the merge.
+- Keep one writer for the store. A second dispatcher is a bug.
+- Keep the forge out of the owner's land. Contributors use pull requests, and
+  the owner lands by lock.
+- Record cost at the moment of spend, in integer micro-USD.
+
+## Quality requirements
+
+| quality goal | ISO/IEC 25010 | check |
+| --- | --- | --- |
+| a stale write changes nothing | security | `test/store.test.ts` |
+| exactly one lander wins the lock | reliability | `test/land.test.ts` |
+| no more than N runs at once | performance efficiency | `test/session.test.ts` |
+| expiry is inclusive at `until` | functional suitability | `test/core.test.ts` |
+| the brief gate refuses an incomplete file | maintainability | `test/issue.test.ts` |
+| the tree carries no secret | security | `scripts/no-secrets.sh` |
+
+## Risks and technical debt
+
+| risk | likelihood | harm |
+| --- | --- | --- |
+| a lander dies during the push | low | a missing land, never a bad tree |
+| the published history keeps a personal name | high | the push gate refuses a checkout push |
+| the spec's tools change under this repo | medium | the bar changes without a commit here |
+| `crates/` carries a proprietary header | medium | the licence claim and the public tree disagree |
+| the agent writes outside its worktree | low | a dirty checkout and a confusing land |
+
+## Glossary
+
+- **brief**: the markdown file in `plan/issues/` that states what done means.
+- **candidate**: a branch the lander tests for landing.
+- **checks**: the commands in `.loom/checks`, read from `main`.
+- **fence**: the number a writer must present, advanced on every change of
+  custody.
+- **land**: merge, test, and push one candidate under a lock.
+- **lease**: one holder's claim on a job until a deadline.
+- **run**: one claimed job, one worktree, one log, one ledger row.

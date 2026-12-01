@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! The fleet's door: JSON in, JSON out, so thread-flow and workers can speak
 //! to it without a Rust dependency on this crate.
 

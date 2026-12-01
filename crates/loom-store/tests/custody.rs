@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! Every test here is about one question: who holds a job, and what may the
 //! holder write. The clock is an argument, so expiry needs no sleep.
 

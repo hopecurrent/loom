@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! The facts about a worker fleet that hold without IO.
 //!
 //! Every function here takes `now` as an argument. Nothing in this crate reads

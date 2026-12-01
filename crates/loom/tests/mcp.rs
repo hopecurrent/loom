@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: LicenseRef-Proprietary
 //! The handshake: start the real binary over stdio and speak to it the way a
 //! session does. This file restates the rules independently of the source, so
 //! it still fails if the source is edited to agree with itself.
