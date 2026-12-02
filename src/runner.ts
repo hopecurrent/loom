@@ -448,7 +448,9 @@ export function runAgent(options: AgentOptions): Promise<AgentResult> {
   const logFd = openSync(options.logPath, "a");
   // The local adapter's own bookkeeping: a fresh, empty report each attempt, so
   // a retry never inherits an earlier attempt's numbers.
-  const usagePath = join(dirname(dirname(options.logPath)), DEFAULT_USAGE_DIR, `${basename(options.logPath, ".log")}.jsonl`);
+  // dirname twice is the repository's `var/`, so only the last part is joined:
+  // `var/log/<id>.log` -> `var/usage/<id>.jsonl`.
+  const usagePath = join(dirname(dirname(options.logPath)), basename(DEFAULT_USAGE_DIR), `${basename(options.logPath, ".log")}.jsonl`);
   rmSync(usagePath, { force: true });
   mkdirSync(dirname(usagePath), { recursive: true });
   writeFileSync(usagePath, "");
@@ -556,6 +558,24 @@ function safeId(id: string): string {
     );
   }
   return id;
+}
+
+/** The commit a ref names, or null when git cannot say. `base` may be a branch name. */
+function refTip(worktree: string, ref: string): string | null {
+  try {
+    return git(["-C", worktree, "rev-parse", "--verify", ref], worktree).trim();
+  } catch {
+    return null;
+  }
+}
+
+/** The commit a branch points at, or null when git cannot say. */
+function branchTip(worktree: string, branch: string): string | null {
+  try {
+    return git(["-C", worktree, "rev-parse", "--verify", `refs/heads/${branch}`], worktree).trim();
+  } catch {
+    return null;
+  }
 }
 
 function branchExists(worktree: string, branch: string): boolean {
@@ -737,6 +757,16 @@ export async function runJob(
       outcome = "failed";
       error = `the run left no branch ${prepared.branch}`;
       appendLog(logPath, `loom: ${error}`);
+    } else {
+      // The branch exists; did it move? The agent may report success having
+      // committed nothing, and a branch that still sits at its base is not work.
+      const tip = branchTip(prepared.path, prepared.branch);
+      const base = refTip(prepared.path, job.base);
+      if (tip !== null && base !== null && tip === base) {
+        outcome = "failed";
+        error = `the run left no commit on ${prepared.branch}; the branch still sits at ${base.slice(0, 7)}`;
+        appendLog(logPath, `loom: ${error}`);
+      }
     }
   }
 
@@ -772,7 +802,7 @@ export async function runJob(
           tokensCached: usage?.tokensCached ?? 0,
           tokensCacheWrite: usage?.tokensCacheWrite ?? 0,
         },
-      });
+      }, { allowUnpriced: env.LOOM_ALLOW_UNPRICED === "1" });
       ledgerRunId = record.runId;
     } finally {
       if (options.ledger === undefined) ledger.close();

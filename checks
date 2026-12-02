@@ -24,10 +24,22 @@ node --test "test/**/*.test.ts"
 # the design and security docs. There is no list of accepted faults: a fault
 # fails here until the tree is fixed.
 #
-# The spec is a checkout at `spec/` inside the repository, which CI provides and
-# which .gitignore keeps out of the tree. It is not sought beside the checkout:
-# one location, and a missing one means the check did not run.
-spec="${SPEC:-$repo/spec}"
+# The spec is a checkout at `spec/` inside the tree the check runs in, or in the
+# main checkout the git dir belongs to. CI provides it in the workspace and a
+# clone beside the desk keeps it in `spec/`; a worktree of a bare clone has the
+# git dir somewhere else entirely, so both places are tried. A missing spec
+# means the check did not run.
+root="$(pwd -P)"
+spec="${SPEC:-}"
+if [ -z "$spec" ]; then
+  for candidate in "$root/spec" "$repo/spec"; do
+    if [ -e "$candidate/.git" ]; then
+      spec="$candidate"
+      break
+    fi
+  done
+fi
+[ -n "$spec" ] || spec="$root/spec"
 if [ ! -e "$spec/.git" ]; then
   echo "checks: no spec at $spec; the standards check cannot run" >&2
   exit 1

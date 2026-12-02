@@ -235,14 +235,21 @@ export class Ledger {
    * belongs to. A run whose kind or model has no rate is refused here and leaves
    * nothing behind.
    */
-  addRun(input: RunInput): RunRecord {
+  /**
+   * Write one run. A quantity with no rate in force refuses the row, because a
+   * price nobody published is a guess; `allowUnpriced` writes the row anyway,
+   * priced at zero, with `rates_version` reading `unpriced`. The deployment sets
+   * it while a deferral holds, and the report then says which rows no price
+   * reached.
+   */
+  addRun(input: RunInput, options: { allowUnpriced?: boolean } = {}): RunRecord {
     if (input.endedAt !== null && Date.parse(input.endedAt) < Date.parse(input.startedAt)) {
       throw new CostError(`run ${input.runId} ends before it starts`);
     }
     const date = input.startedAt.slice(0, 10);
     const rates = this.rateLookup(date);
-    const priced = estimate(input.measured, rates);
-    const ratesVersion = this.ratesVersion(date);
+    const priced = estimate(input.measured, rates, { allowUnpriced: options.allowUnpriced });
+    const ratesVersion = priced.unpriced.length > 0 ? "unpriced" : this.ratesVersion(date);
 
     const insert = this.db.prepare(
       `INSERT INTO runs

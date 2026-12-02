@@ -560,7 +560,12 @@ test("a real session: a run per issue in the ledger, one session total, one sent
     git("add", "README.md");
     git("commit", "-m", "base");
 
-    const agent = script(dir, "agent", `case "$2" in *b.md) echo broken; exit 3;; esac\necho fine`);
+    const agent = script(
+      dir,
+      "agent",
+      `case "$2" in *b.md) echo broken; exit 3;; esac\n` +
+        `cd "$1" && printf 'fine\\n' > fine.txt && git add fine.txt && git -c user.name=a -c user.email=a@example.com commit -q -m fine`,
+    );
     const closed = await startSession(
       { issues: ["a", "b"], concurrency: 2, repo, id: "s1" },
       { cwd: dir, env: { ...process.env, AGENT_CMD: agent, LOOM_RUN_TIMEOUT_MS: "20000" }, now: Date.now },

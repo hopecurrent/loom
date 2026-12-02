@@ -250,6 +250,25 @@ test("a run is written once: the same run id twice is refused", () => {
   });
 });
 
+test("a run with no rate writes an unpriced row when the deployment allows it", () => {
+  withLedger((ledger) => {
+    const row = ledger.addRun(
+      {
+        ...(RUNS[2] as RunInput),
+        runId: "r-unpriced",
+        measured: { ...(RUNS[2] as RunInput).measured, model: "no-such-model" },
+      },
+      { allowUnpriced: true },
+    );
+    assert.equal(row.microUsd, 0, "no price is invented for a model with no rate");
+    assert.equal(row.ratesVersion, "unpriced", "the row says no price reached it");
+    const written = ledger.runs();
+    assert.equal(written.length, 1);
+    assert.equal(written[0]?.measured.model, "no-such-model");
+    assert.ok((written[0]?.measured.tokensIn ?? 0) > 0, "the usage is still recorded");
+  });
+});
+
 test("a run with no rate leaves nothing behind", () => {
   withLedger((ledger) => {
     assert.throws(

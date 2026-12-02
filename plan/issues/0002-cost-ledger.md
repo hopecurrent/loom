@@ -5,6 +5,9 @@ blocked-by: [0001]
 touches: [src/prices.ts, src/ledger.ts, src/cost.ts, src/main.ts, test/]
 brief: plan/issues/0002-cost-ledger.md
 ---
+`0002-2026-12-01-an-unpriced-row-is-not-a-guess.md` widens the price pause to
+the ledger's refusal: an unpriced row, marked, when the deployment asks.
+
 # Task: Cost ledger, from the first dollar
 
 Epic: `plan/goal.md`. One table for every dollar spent, written by the code that spends it, with a report, and a monthly CSV. The ledger measures everything from now on, loom and a real repository alike (`plan/costs.md`).

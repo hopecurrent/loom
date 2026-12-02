@@ -52,6 +52,8 @@ export interface Estimate {
   microUsd: number;
   /** `wall` when CPU was not reported: the row says it is an estimate on shape. */
   cpuBasis: CpuBasis;
+  /** Kinds with no rate in force. Empty unless the caller allowed an unpriced row. */
+  unpriced: RateKind[];
 }
 
 /** A quantity is a count of something: whole, and not negative. */
@@ -106,12 +108,15 @@ function part(
   quantity: number,
   numerator: bigint,
   denominator: bigint,
+  missing: RateKind[] | null,
 ): Part | null {
   if (quantity === 0) return null;
   const rate = lookup(kind, isModelKind(kind) ? m.model : null);
   if (rate === undefined) {
     const what = isModelKind(kind) ? `${kind} for model ${m.model ?? "(none)"}` : kind;
-    throw new CostError(`no rate for ${what}; refusing to guess a price`);
+    if (missing === null) throw new CostError(`no rate for ${what}; refusing to guess a price`);
+    missing.push(kind);
+    return null;
   }
   if (!Number.isSafeInteger(rate.microUsdPerUnit) || rate.microUsdPerUnit < 0) {
     throw new CostError(`rate for ${kind} is not a whole micro-USD: ${rate.microUsdPerUnit}`);
@@ -136,8 +141,15 @@ const TOKENS_PER_MTOK = 1_000_000n;
  * Price a run. Throws `CostError` when a quantity has no rate — a run is refused,
  * never priced at zero or at a remembered value.
  */
-export function estimate(m: Measured, lookup: RateLookup): Estimate {
+export function estimate(
+  m: Measured,
+  lookup: RateLookup,
+  options: { allowUnpriced?: boolean } = {},
+): Estimate {
   const q = checkedMeasured(m);
+  // `null` means a rate is required. An array collects the kinds that have none,
+  // so the row can say which part of it no price reached.
+  const missing: RateKind[] | null = options.allowUnpriced === true ? [] : null;
 
   const tokens =
     q.tokensIn + q.tokensOut + q.tokensCached + q.tokensCacheWrite;
@@ -150,18 +162,18 @@ export function estimate(m: Measured, lookup: RateLookup): Estimate {
 
   const parts = [
     // vcpu_h = (ms / 3.6e6) × (vcpu_milli / 1000)
-    part(q, lookup, "container_cpu", cpuMs, BigInt(cpuMs) * BigInt(q.vcpuMilli), MS_PER_HOUR * MILLI_PER_UNIT),
+    part(q, lookup, "container_cpu", cpuMs, BigInt(cpuMs) * BigInt(q.vcpuMilli), MS_PER_HOUR * MILLI_PER_UNIT, missing),
     // gib_h = (ms / 3.6e6) × (mib / 1024); memory is provisioned for the wall clock
-    part(q, lookup, "container_mem", q.sandboxMs, BigInt(q.sandboxMs) * BigInt(q.mib), MS_PER_HOUR * MIB_PER_GIB),
+    part(q, lookup, "container_mem", q.sandboxMs, BigInt(q.sandboxMs) * BigInt(q.mib), MS_PER_HOUR * MIB_PER_GIB, missing),
     // gb_day = (ms / 86.4e6) × (mb / 1000)
-    part(q, lookup, "container_disk", q.sandboxMs, BigInt(q.sandboxMs) * BigInt(q.diskMb), MS_PER_DAY * MB_PER_GB),
-    part(q, lookup, "model_in", q.tokensIn, BigInt(q.tokensIn), TOKENS_PER_MTOK),
-    part(q, lookup, "model_out", q.tokensOut, BigInt(q.tokensOut), TOKENS_PER_MTOK),
-    part(q, lookup, "model_cached", q.tokensCached, BigInt(q.tokensCached), TOKENS_PER_MTOK),
-    part(q, lookup, "model_write", q.tokensCacheWrite, BigInt(q.tokensCacheWrite), TOKENS_PER_MTOK),
+    part(q, lookup, "container_disk", q.sandboxMs, BigInt(q.sandboxMs) * BigInt(q.diskMb), MS_PER_DAY * MB_PER_GB, missing),
+    part(q, lookup, "model_in", q.tokensIn, BigInt(q.tokensIn), TOKENS_PER_MTOK, missing),
+    part(q, lookup, "model_out", q.tokensOut, BigInt(q.tokensOut), TOKENS_PER_MTOK, missing),
+    part(q, lookup, "model_cached", q.tokensCached, BigInt(q.tokensCached), TOKENS_PER_MTOK, missing),
+    part(q, lookup, "model_write", q.tokensCacheWrite, BigInt(q.tokensCacheWrite), TOKENS_PER_MTOK, missing),
   ].filter((p): p is Part => p !== null);
 
-  if (parts.length === 0) {
+  if (parts.length === 0 && (missing ?? []).length === 0) {
     throw new CostError("nothing was measured: a run with no quantity is not a cost row");
   }
 
@@ -176,7 +188,7 @@ export function estimate(m: Measured, lookup: RateLookup): Estimate {
   if (rounded > BigInt(Number.MAX_SAFE_INTEGER)) {
     throw new CostError(`cost ${rounded} micro-USD does not fit in a safe integer`);
   }
-  return { microUsd: Number(rounded), cpuBasis };
+  return { microUsd: Number(rounded), cpuBasis, unpriced: missing ?? [] };
 }
 
 function gcd(a: bigint, b: bigint): bigint {
