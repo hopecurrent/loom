@@ -103,6 +103,11 @@ when it merges (`work-item-file-in-repo`).
   cost, and the party that ran the agent fills it: the local adapter reads it
   from the child, and the shim posts it with the result. Loom sums what arrives
   into the one row it writes. It never measures, estimates, or prices there.
+- **An accepted issue is a baseline.** A later change lands as a dated amendment
+  in `plan/amendments/`, which names the issues it touches, and each of those
+  names it back in one line at the top (`plan/AMENDMENTS.md`). Editing an
+  accepted brief rewrites what the owner accepted; an amendment keeps the old
+  claim, the reason it moved, and the expiry that ends the deferral.
 - **No tool lands.** The MCP door may read, enqueue, cancel, and requeue. A
   `land`, `merge`, `accept`, or `set_bar` tool is a bug, whatever the argument
   for adding it. The MCP door is a planned lane; when it exists, its handshake

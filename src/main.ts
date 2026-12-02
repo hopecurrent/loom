@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 import { VERSION } from "./version.ts";
+import { amendmentCommand } from "./amendment.ts";
 import { brokerCommand, USAGE } from "./cli.ts";
 import { costCommand } from "./cost.ts";
 import { issueCommand } from "./issue.ts";
@@ -20,6 +21,16 @@ if (argv[0] === "issue") {
       out: (line) => console.log(line),
       err: (line) => console.error(line),
     }),
+  );
+}
+
+// `amendment` reads the plan's files only: an amendment and the issues it names.
+if (argv[0] === "amendment") {
+  process.exit(
+    amendmentCommand(argv.slice(1), {
+      out: (line) => console.log(line),
+      err: (line) => console.error(line),
+    }, () => new Date()),
   );
 }
 
