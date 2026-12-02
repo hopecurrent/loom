@@ -12,6 +12,7 @@ happened, and lands only a merged tree that passed the repository's checks.
 | store | `src/store.ts`, `src/schema.sql` | the `Jobs` need and its SQLite adapter: the one transaction that takes custody, the event log. One writer. |
 | command line | `bin/loom`, `src/cli.ts` | enqueue, claim, beat, done, fail, reap, leases, events. |
 | runner | `src/runner.ts` | one job, one worktree, one log. The file holds the local adapter, a child process; the adapter returns what the agent reported, and the use case writes it in the run's one ledger row. |
+| forge | `src/forge.ts` | candidate to `main` on whatever hosts the gate: local git behind a port, a hosted forge later. |
 | ledger | `src/ledger.ts`, `src/cost.ts` | what a run cost. |
 | deploy | `deploy/` | systemd unit, worker image, the shim a worker runs. |
 | bench | `bench/` | what one tree costs here, and mutants sharded on one box. The sizing decision, not the fleet. |

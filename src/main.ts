@@ -6,7 +6,8 @@ import { costCommand } from "./cost.ts";
 import { issueCommand } from "./issue.ts";
 import { landCommand } from "./land.ts";
 import { runnerCommand } from "./runner.ts";
-import { landWithPush, sessionCommand } from "./session.ts";
+import { LocalForge } from "./forge.ts";
+import { sessionCommand } from "./session.ts";
 import { DEFAULT_DB, Store } from "./store.ts";
 
 const argv = process.argv.slice(2);
@@ -56,7 +57,7 @@ if (argv[0] === "session") {
   process.exit(
     await sessionCommand(argv.slice(1), {
       now,
-      land: (job) => landWithPush(job, { cwd, env: process.env, now }),
+      forge: new LocalForge({ cwd, env: process.env, now }),
     }),
   );
 }

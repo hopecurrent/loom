@@ -14,6 +14,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { Job, Lease } from "../src/core/index.ts";
+import { LocalForge } from "../src/forge.ts";
+import type { Candidate, Forge, LandOutcome } from "../src/forge.ts";
 import { LandDb } from "../src/land.ts";
 import { Ledger } from "../src/ledger.ts";
 import type { RunOptions, RunOutcome } from "../src/runner.ts";
@@ -26,7 +28,6 @@ import {
   eta,
   formatDuration,
   formatUsd,
-  landWithPush,
   parseDuration,
   sentence,
   sessionCommand,
@@ -43,6 +44,11 @@ import { Store } from "../src/store.ts";
  */
 
 const START = Date.UTC(2026, 10, 29, 10, 0, 0);
+
+/** A forge whose submit does nothing and whose land the test supplies. */
+function forgeOf(land: (candidate: Candidate) => Promise<LandOutcome>): Forge {
+  return { submit: async () => undefined, land };
+}
 
 const BRIEF = `# Task: a fake issue
 
@@ -195,10 +201,11 @@ test("three fake issues produce the expected sentence, the file, and the notice"
         run: fakeRun(clock, 1000, (job) =>
           job.id === "s1-b" ? { result: "failed", exitCode: 3 } : { result: "succeeded" },
         ),
-        land: (job) =>
-          Promise.resolve(
-            job.id === "s1-a" ? { landed: true } : { landed: false, reason: "checks-failed" },
-          ),
+        forge: forgeOf(async (candidate) =>
+          candidate.branch === "job/s1-a"
+            ? { landed: true }
+            : { landed: false, reason: "checks-failed" },
+        ),
       },
     );
 
@@ -228,19 +235,19 @@ test("three clean runs land one at a time, and the sentence counts them", async 
         env: { PATH: process.env.PATH },
         now: () => clock.at,
         run: fakeRun(clock, 1000, () => ({ result: "succeeded" })),
-        land: async (job) => {
+        forge: forgeOf(async (candidate) => {
           running += 1;
           peak = Math.max(peak, running);
-          order.push(job.id);
+          order.push(candidate.branch);
           await new Promise<void>((done) => setImmediate(done));
           running -= 1;
           return { landed: true };
-        },
+        }),
       },
     );
 
     assert.equal(peak, 1, "one land at a time");
-    assert.deepEqual(order.sort(), ["s1-a", "s1-b", "s1-c"]);
+    assert.deepEqual(order.sort(), ["job/s1-a", "job/s1-b", "job/s1-c"]);
     assert.equal(
       closed.sentence,
       "Session s1 closed after 3s: 3 issues, 3 landed (a, b, c). Cost $0.0000.",
@@ -261,18 +268,17 @@ test("a refused land records its reason and the check that failed", async () => 
         env: { PATH: process.env.PATH },
         now: () => clock.at,
         run: fakeRun(clock, 1000, () => ({ result: "succeeded" })),
-        land: () =>
-          Promise.resolve({
+        forge: forgeOf(async () => ({
+          landed: false,
+          reason: "checks-failed",
+          result: {
             landed: false,
+            branch: "job/s1-a",
             reason: "checks-failed",
-            result: {
-              landed: false,
-              branch: "job/s1-a",
-              reason: "checks-failed",
-              detail: "the check failed",
-              failedCheck: "./checks",
-            },
-          }),
+            detail: "the check failed",
+            failedCheck: "./checks",
+          },
+        })),
       },
     );
 
@@ -305,7 +311,7 @@ test("a session closes exactly once, however many ask", async () => {
         env,
         now: () => clock.at,
         run: fakeRun(clock, 1000, () => ({ result: "succeeded" })),
-        land: () => Promise.resolve({ landed: true }),
+        forge: forgeOf(async () => ({ landed: true })),
       },
     );
 
@@ -453,7 +459,7 @@ test("the deadline stops new work, caps a run's time, and names what never start
         env: { PATH: process.env.PATH },
         now: () => clock.at,
         run: fakeRun(clock, 1500, () => ({ result: "succeeded" }), seen),
-        land: () => Promise.resolve({ landed: true }),
+        forge: forgeOf(async () => ({ landed: true })),
       },
     );
     assert.deepEqual(seen.map((s) => s.job.id), ["s1-a", "s1-b"]);
@@ -481,7 +487,7 @@ test("show reads an open session from state: what is left and the ETA", async ()
           if (job.id === "s1-b") midway = await showSession("s1", { cwd: dir, now: () => clock.at });
           return inner(job, lease, options);
         },
-        land: () => Promise.resolve({ landed: true }),
+        forge: forgeOf(async () => ({ landed: true })),
       },
     );
     assert.equal(
@@ -608,7 +614,7 @@ test("a real session pushes and lands a green branch through the dispatcher's la
         cwd: dir,
         env: { ...process.env, AGENT_CMD: agent, LOOM_RUN_TIMEOUT_MS: "20000" },
         now,
-        land: (job) => landWithPush(job, { cwd: dir, env: process.env, now }),
+        forge: new LocalForge({ cwd: dir, env: process.env, now }),
       },
     );
 

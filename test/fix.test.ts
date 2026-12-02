@@ -595,12 +595,14 @@ test("a session heals a failed run, and a red land, without a person", async () 
             error: null, startedAt: clock.at, endedAt: clock.at,
           };
         },
-        land: () =>
-          Promise.resolve({
+        forge: {
+          submit: async () => undefined,
+          land: async () => ({
             landed: false,
             reason: "checks-failed",
             result: { landed: false, branch: "job/s1-0098-fine", reason: "checks-failed", detail: "red", output: "red\n" },
           }),
+        },
       },
     );
     const queued = lines.filter((l) => l.startsWith("fix "));
