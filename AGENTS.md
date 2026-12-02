@@ -46,10 +46,10 @@ explains the shape and why. `plan/` says what to build next and in what order;
 `./bin/loom` runs from the checkout, because the PATH does not include it. The
 verbs are `enqueue`, `claim`, `beat`, `done`, `fail`, `reap`, `leases`, `events`,
 `run`, `land`, `issue check`, `session`, and `cost`. `pr`, `serve`, and the MCP
-door belong to open lanes (`LANES.md`).
+door are work still to come, and none is a lane yet.
 
-The HTTP door and the MCP door are planned lanes; today the command line is the
-only door. `crates/` holds the Rust the TypeScript is ported from and is not in
+The HTTP door and the MCP door are work still to come, and neither is a lane yet;
+today the command line is the only door. `crates/` holds the Rust the TypeScript is ported from and is not in
 the checks.
 
 `plan/PROTOCOL.md` states the gate. Today `./checks` and
@@ -57,7 +57,7 @@ the checks.
 repository's `.loom/checks` and runs its commands. The case the protocol exists for is
 the test repository where two branches pass alone and fail together.
 
-The MCP door is a planned lane. Its handshake will start the real process, list
+The MCP door is work still to come, and not a lane yet. Its handshake will start the real process, list
 the tools, and fail if a forbidden one exists; the rule that no tool lands is
 already in `specs/05-protocol.md`, and it holds whoever implements the door.
 
@@ -111,7 +111,7 @@ when it merges (`work-item-file-in-repo`).
   claim, the reason it moved, and the expiry that ends the deferral.
 - **No tool lands.** The MCP door may read, enqueue, cancel, and requeue. A
   `land`, `merge`, `accept`, or `set_bar` tool is a bug, whatever the argument
-  for adding it. The MCP door is a planned lane; when it exists, its handshake
+  for adding it. The MCP door is not a lane yet; when it exists, its handshake
   fails if a tool that lands appears.
 - **The MCP door never claims.** Custody belongs to the daemon and the reaper.
   Two anything-that-claims is two dispatchers.
