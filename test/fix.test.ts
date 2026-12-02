@@ -429,7 +429,15 @@ async function withRun(fn: (dir: string, repo: string, agent: string) => Promise
     writeFileSync(join(dir, "plan/issues/0098-fine.md"), BRIEF_FOR_RUN);
     // Fails with a message unless the task is the one named 0098.
     const agent = join(dir, "agent.sh");
-    writeFileSync(agent, '#!/bin/sh\ncase "$2" in *0098-fine*) exit 0;; esac\necho "the agent could not do it"\nexit 3\n');
+    writeFileSync(
+      agent,
+      '#!/bin/sh\n' +
+        'case "$2" in\n' +
+        '  *0098-fine*) cd "$1" && printf "fine\\n" > fine.txt && git add fine.txt &&\n' +
+        '    git -c user.name=a -c user.email=a@example.com commit -q -m fine; exit 0;;\n' +
+        'esac\n' +
+        'echo "the agent could not do it"\nexit 3\n',
+    );
     chmodSync(agent, 0o755);
     await fn(dir, repo, agent);
   } finally {

@@ -211,6 +211,21 @@ test("a successful run leaves one worktree, one log, one branch and a ledger row
   });
 });
 
+test("a run that commits nothing is a failure, whatever the exit code", async () => {
+  await withTemp(async (dir) => {
+    const repo = makeRepo(dir);
+    const agent = writeScript(dir, "no-commit", ["printf 'thought about it\\n'", "printf 'x\\n' > a.txt"].join("\n"));
+    await enqueue(dir, repo, "nc");
+
+    const result = await run(dir, { AGENT_CMD: agent }, ["--timeout=5000"]);
+    assert.equal(result.status, 1, "a branch that did not move is not a success");
+    assert.match(result.err, /the run left no commit on job\/nc/);
+    assert.match(result.err, /still sits at [0-9a-f]{7}/);
+    assert.equal((await readJob(dir, "nc"))?.state, "failed");
+    assert.ok(readFileSync(join(dir, "var/log/nc.log"), "utf8").includes("no commit"));
+  });
+});
+
 const USAGE_LINES = [
   { model: "claude-haiku-5.5", input: 1000, output: 200, cacheRead: 3000, cacheWrite: 40 },
   { model: "claude-haiku-5.5", input: 500, output: 100, cacheRead: 7000, cacheWrite: 60 },
@@ -238,6 +253,9 @@ test("a child's usage file becomes the one row's counts and model, priced by the
     const runs = readRuns(dir);
     assert.equal(runs.length, 1);
     assert.equal(runs[0]?.runId, "u1#1");
+    // The report sits beside the logs, one `var/` deep, not two.
+    assert.ok(existsSync(join(dir, "var/usage/u1.jsonl")), "the report is at var/usage/<id>.jsonl");
+    assert.ok(!existsSync(join(dir, "var/var")), "no var/var was made");
     const m = runs[0]?.measured;
     assert.equal(m?.model, "claude-haiku-5.5");
     assert.equal(m?.tokensIn, 1500);
