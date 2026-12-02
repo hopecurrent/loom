@@ -18,8 +18,8 @@ the ledger's rates table ↔ the model the deployment says it ran
 
 ## What to build
 
-- one run of `plan/issues/0025-the-plan-says-what-is-open.md` with an
-  identity and no unpriced allowance: `LOOM_GIT_IDENTITY`, and not
+- one run of `plan/issues/0028-a-configuration-error-is-not-a-failure.md`
+  with an identity and no unpriced allowance: `LOOM_GIT_IDENTITY`, and not
   `LOOM_ALLOW_UNPRICED`. Its row must carry a price.
 - the deployment reports `responseModel`, so the row names the model that
   answered rather than the alias the deployment requested.
