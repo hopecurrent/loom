@@ -27,6 +27,7 @@ A lane opens, starts and closes with a commit that changes its row
 | 0022 | push protection and the pre-push sanitizer own the secret scan | session | done | — | main | `plan/issues/0022-the-secret-scan-is-not-ours.md` |
 | 0023 | the ledger row carries what the run reported it cost | session | done | — | main | `plan/issues/0023-the-row-carries-what-it-cost.md` |
 | 0024 | amendments: a later file carries a change to an accepted issue, and a check holds the two halves together | session | done | — | main | `plan/AMENDMENTS.md` |
+| 0025 | the plan says what is open: the table, the count, and the three doors | session | open | — | — | `plan/issues/0025-the-plan-says-what-is-open.md` |
 | 0014 | where a session works: a worktree, and a hook that refuses the primary one | session | done | none | main | `plan/issues/0014-where-a-session-works.md` |
 | 0015 | the bar survives the desk: a lane row closes when its branch merges, and a run's work dir stays out of both | session | done | — | main | `plan/issues/0014-where-a-session-works.md` |
 | docs-workflow | The broker and canonizer model, and the proof bar | session | done | — | main | design/exchange.md |
