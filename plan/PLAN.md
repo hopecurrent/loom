@@ -1,6 +1,6 @@
 # Plan: build loom on one machine
 
-Status: 2026-11-29. A goal (0000) and thirteen tasks, six phases. Each issue
+Status: 2026-12-01. A goal (0000) and the tasks below, in six phases. Each issue
 carries its own brief; this file is the order, not the tracker. The broker, the
 runner and the land live in this repository and run on your machine; a forge is
 optional, and `plan/PROTOCOL.md` gives the path with one. The cloud shape in `plan/archive/cloud-v1/` waits until loom works locally.
@@ -36,6 +36,16 @@ the same behind a lock. `plan/PROTOCOL.md` is the contract.
 | 0011 | measure the real repository | S | 4: prove |
 | 0012 | build loom with loom | M | 4: prove |
 | 0013 | go public safely | M | 5: publish |
+| 0014 | where a session works: a worktree, and a hook that refuses the primary one | S | 0: foundation |
+| 0015 | the bar survives the desk: a lane row closes with its merge, and a run's work dir stays out of the tree | S | 0: foundation |
+| 0017 | wire the fix loop into the run and land path | S | 3: loop |
+| 0018 | a work area for the checks: a clone with the spec inside | M | 2: pipeline |
+| 0019 | the land step: a session lands its green branches, one at a time | M | 2: pipeline |
+| 0020 | no credentials in the workspace | M | 2: pipeline |
+| 0021 | the public tree: vendor pages leave, notes cite their URLs | M | 5: publish |
+| 0022 | the secret scan is not ours: push protection and the sanitizer own it | S | 5: publish |
+| 0023 | the ledger row carries what the run reported it cost | M | 4: prove |
+| 0025 | the plan says what is open | S | 0: foundation |
 
 `0000` is not a task: it is the statement every other issue is judged against,
 and it is the first thing to read.
@@ -62,7 +72,7 @@ Critical path: `0001 → 0002 → 0003 → 0004 → 0005 → 0006 → 0007 → 0
 ## What this costs
 
 Local runs cost no infrastructure; the only money is tokens, and `0002` records
-them from the first run. At mid tier ($0.35/task) the twelve tasks are **~$4–8
+them from the first run. At mid tier ($0.35/task) the tasks come to **~$4–8
 in tokens**, plus fix attempts (20%), under $10 to have a working loom. The
 cloud shape was $30–60 because it paid for sandboxes; this one pays for nothing
 but the model.
@@ -101,7 +111,7 @@ tree first.
 
 ## What the owner does
 
-1. Read `plan/PROTOCOL.md` once, and the thirteen task files.
+1. Read `plan/PROTOCOL.md` once, and the task files under `plan/issues/`.
 2. Run 0001, 0002, 0003, 0004 in order (each is one agent pass).
 3. From 0005, use `loom` to run the rest.
 4. Read one sentence per session after that, and the monthly CSV from 0002.
