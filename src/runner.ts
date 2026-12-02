@@ -39,6 +39,7 @@ import type { Job, Lease } from "./core/index.ts";
 import { DEFAULT_FIX_DB, failureFromLand, failureFromRun, FixDb, onFailure } from "./fix.ts";
 import type { Failure, FixResult } from "./fix.ts";
 import type { LandResult } from "./land.ts";
+import { CostError } from "./cost.ts";
 import { Ledger } from "./ledger.ts";
 import type { Project, RunKind } from "./ledger.ts";
 import { DEFAULT_DB, Store } from "./store.ts";
@@ -111,6 +112,22 @@ export class RunnerError extends Error {
   }
 }
 
+/**
+ * A refusal the deployment caused: a setting that names nothing, or names it in
+ * a form that cannot be read. The run records it with the reason
+ * `configuration`, and the fix loop leaves it alone: another agent cannot fix a
+ * typo in the environment. The message names the setting and the value read.
+ */
+export class ConfigurationError extends RunnerError {
+  constructor(message: string) {
+    super(message);
+    this.name = "ConfigurationError";
+  }
+}
+
+/** Why a run failed, when the reason is not the agent's work. */
+export type FailureReason = "configuration";
+
 export interface AgentResult {
   exitCode: number | null;
   signal: NodeJS.Signals | null;
@@ -139,6 +156,11 @@ export interface RunOutcome extends AgentResult {
   logPath: string;
   ledgerRunId: string | null;
   ledgerError: string | null;
+  /**
+   * `configuration` when the deployment, not the work, caused the failure; the
+   * log names the setting and the value. `null` for work and for success.
+   */
+  reason: FailureReason | null;
   /** `true` when the store accepted the result, `false` when the fence was stale. */
   finished: boolean | null;
   error: string | null;
@@ -235,14 +257,15 @@ export function agentEnvironment(
 
 /** The timeout in force, from the environment or the built-in default. */
 export function timeoutFromEnvironment(env: NodeJS.ProcessEnv = process.env): number {
-  const raw = env.LOOM_RUN_TIMEOUT_MS ?? env.AGENT_TIMEOUT_MS;
+  const name = env.LOOM_RUN_TIMEOUT_MS !== undefined ? "LOOM_RUN_TIMEOUT_MS" : "AGENT_TIMEOUT_MS";
+  const raw = env[name];
   if (raw === undefined) return DEFAULT_TIMEOUT_MS;
   if (!/^\d+$/.test(raw)) {
-    throw new RunnerError(`LOOM_RUN_TIMEOUT_MS must be a whole number of ms, got "${raw}"`);
+    throw new ConfigurationError(`${name} must be a whole number of ms, got "${raw}"`);
   }
   const ms = Number(raw);
   if (!Number.isSafeInteger(ms)) {
-    throw new RunnerError(`LOOM_RUN_TIMEOUT_MS is out of range: "${raw}"`);
+    throw new ConfigurationError(`${name} is out of range: "${raw}"`);
   }
   return ms;
 }
@@ -361,8 +384,8 @@ export function resolveRepo(repo: string, cwd: string = process.cwd()): string {
   for (const candidate of candidates) {
     if (isDirectory(candidate)) return candidate;
   }
-  throw new RunnerError(
-    `repository "${repo}" is not a directory; looked in ${candidates.join(", ")}`,
+  throw new ConfigurationError(
+    `repo "${repo}" resolves to no repository: it is not a directory; looked in ${candidates.join(", ")}`,
   );
 }
 
@@ -580,7 +603,7 @@ export function gitIdentity(value: string | undefined): { name: string; email: s
   const raw = (value ?? "").trim() === "" ? DEFAULT_GIT_IDENTITY : (value ?? "").trim();
   const parsed = /^(.+?)\s*<([^<>\s]+)>$/.exec(raw);
   if (parsed === null) {
-    throw new RunnerError(`LOOM_GIT_IDENTITY must read "Name <email>"; it reads ${JSON.stringify(raw)}`);
+    throw new ConfigurationError(`LOOM_GIT_IDENTITY must read "Name <email>"; it reads ${JSON.stringify(raw)}`);
   }
   return { name: (parsed[1] ?? "").trim(), email: parsed[2] ?? "" };
 }
@@ -680,7 +703,6 @@ export async function runJob(
   const cwd = options.cwd ?? process.cwd();
   const env = options.env ?? process.env;
   const now = options.now ?? Date.now;
-  const timeoutMs = options.timeoutMs ?? timeoutFromEnvironment(env);
   const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS;
   const id = safeId(job.id);
   const startedAt = now();
@@ -706,9 +728,13 @@ export async function runJob(
     elapsedMs: 0,
   };
   let error: string | null = null;
+  let reason: FailureReason | null = null;
 
   let heartbeat: NodeJS.Timeout | undefined;
   try {
+    // Read here, not above, so a setting that cannot be read is a failed run
+    // with a log, not a refusal before the run exists.
+    const timeoutMs = options.timeoutMs ?? timeoutFromEnvironment(env);
     prepared = prepareWorktree(job, {
       cwd,
       worktreesDir: worktreeRoot,
@@ -771,7 +797,12 @@ export async function runJob(
     });
   } catch (caught) {
     error = caught instanceof Error ? caught.message : String(caught);
-    appendLog(logPath, `loom: ${error}`);
+    if (caught instanceof ConfigurationError) {
+      reason = "configuration";
+      appendLog(logPath, `loom: configuration: ${error}`);
+    } else {
+      appendLog(logPath, `loom: ${error}`);
+    }
   } finally {
     if (heartbeat !== undefined) clearInterval(heartbeat);
   }
@@ -844,6 +875,16 @@ export async function runJob(
   } catch (caught) {
     ledgerError = caught instanceof Error ? caught.message : String(caught);
     appendLog(logPath, `loom: ledger row refused: ${ledgerError}`);
+    // No rate prices the model: the rates table is the deployment's, and the
+    // ledger still refuses to guess. The refusal is not the agent's work.
+    if (caught instanceof CostError && /^no rate for /.test(ledgerError)) {
+      reason = "configuration";
+      appendLog(
+        logPath,
+        `loom: configuration: model ${JSON.stringify(usage?.model ?? null)} has no rate in the rates table ` +
+          "(add its price, or set LOOM_ALLOW_UNPRICED=1 to write an unpriced row)",
+      );
+    }
   }
 
   let finished: boolean | null = null;
@@ -867,6 +908,7 @@ export async function runJob(
     logPath,
     ledgerRunId,
     ledgerError,
+    reason,
     finished,
     error,
     startedAt,
@@ -1002,8 +1044,10 @@ export async function runnerCommand(
   try {
     const worker = textFlag(flags, "worker") ?? env.WORKER_ID ?? hostname();
     const ttlMs = integerFlag(flags, "ttl", DEFAULT_TTL_MS);
+    // Only a flag is read before the claim. A bad environment setting is read
+    // by the run, which fails with the reason `configuration`.
     const timeoutMs = textFlag(flags, "timeout") === undefined
-      ? timeoutFromEnvironment(env)
+      ? undefined
       : integerFlag(flags, "timeout");
     const lease = await store.claim(worker, ttlMs, now());
     if (lease === null) {

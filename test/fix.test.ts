@@ -599,7 +599,7 @@ test("a session heals a failed run, and a red land, without a person", async () 
           return {
             jobId: job.id, outcome: result, exitCode: result === "failed" ? 3 : 0, signal: null,
             timedOut: false, elapsedMs: 10, worktree: join(dir, "none"), branch: `job/${job.id}`,
-            logPath: join(dir, "none.log"), ledgerRunId: null, ledgerError: null, finished: true,
+            logPath: join(dir, "none.log"), ledgerRunId: null, ledgerError: null, reason: null, finished: true,
             error: null, startedAt: clock.at, endedAt: clock.at,
           };
         },
@@ -623,5 +623,98 @@ test("a session heals a failed run, and a red land, without a person", async () 
       store.close();
     }
     assert.equal(fixFiles(dir).length, 2);
+  });
+});
+
+/* ------------------------------------------------------------------ *
+ * a configuration error is not a failure
+ * ------------------------------------------------------------------ */
+
+async function runWith(dir: string, env: NodeJS.ProcessEnv, args: string[] = ["--timeout=10000"]): Promise<{ status: number; out: string }> {
+  const out: string[] = [];
+  const status = await runnerCommand(["--worker=w1", ...args], {
+    cwd: dir,
+    env: { ...process.env, ...env },
+    out: (line) => out.push(line),
+    err: () => undefined,
+  });
+  return { status, out: out.join("\n") };
+}
+
+function noFixLeft(dir: string, jobs: string[]): void {
+  assert.deepEqual(fixFiles(dir), [], "var/fix holds no file");
+  assert.deepEqual(jobs, [], "no fix job is queued");
+}
+
+test("a failed run with the reason configuration is not a failure the loop takes", () => {
+  const job: Job = {
+    id: "x", source: "s", repo: "app", base: "b".repeat(40), task: "t", agent: "a",
+    priority: 0, attempts: 1, maxAttempts: 2, fence: 1, state: "failed", createdAt: 0, updatedAt: 0,
+  };
+  const outcome = {
+    jobId: "x", outcome: "failed", worktree: "/none", branch: "job/x", logPath: "/none.log",
+  } as RunOutcome;
+  assert.ok(failureFromRun({ ...outcome, reason: null }, job, { issue: "i", command: "c" }));
+  assert.equal(failureFromRun({ ...outcome, reason: "configuration" }, job, { issue: "i", command: "c" }), undefined);
+});
+
+test("a repo that is not a directory is a configuration failure: the log names it and no fix task is queued", async () => {
+  await withRun(async (dir, _repo, agent) => {
+    await enqueueRun(dir, "no-such-repo", "c1", "0099-thing", 1_000);
+    const result = await runWith(dir, { AGENT_CMD: agent });
+    assert.equal(result.status, 1);
+    assert.match(readFileSync(join(dir, "var/log/c1.log"), "utf8"), /^loom: configuration: repo "no-such-repo" resolves to no repository/m);
+    assert.doesNotMatch(result.out, /^fix /m);
+    noFixLeft(dir, await fixJobs(dir));
+  });
+});
+
+test("a timeout that is not a whole number of ms is a configuration failure, and queues no fix task", async () => {
+  await withRun(async (dir, repo, agent) => {
+    await enqueueRun(dir, repo, "c2", "0099-thing", 1_000);
+    const result = await runWith(dir, { AGENT_CMD: agent, LOOM_RUN_TIMEOUT_MS: "soon" }, []);
+    assert.equal(result.status, 1);
+    assert.match(readFileSync(join(dir, "var/log/c2.log"), "utf8"), /^loom: configuration: LOOM_RUN_TIMEOUT_MS must be a whole number of ms, got "soon"/m);
+    noFixLeft(dir, await fixJobs(dir));
+  });
+});
+
+test("a malformed LOOM_GIT_IDENTITY is a configuration failure, and queues no fix task", async () => {
+  await withRun(async (dir, repo, agent) => {
+    await enqueueRun(dir, repo, "c3", "0099-thing", 1_000);
+    const result = await runWith(dir, { AGENT_CMD: agent, LOOM_GIT_IDENTITY: "flax" });
+    assert.equal(result.status, 1);
+    assert.match(readFileSync(join(dir, "var/log/c3.log"), "utf8"), /^loom: configuration: LOOM_GIT_IDENTITY must read "Name <email>"; it reads "flax"/m);
+    noFixLeft(dir, await fixJobs(dir));
+  });
+});
+
+test("a ledger row refused for a model with no rate is a configuration failure, and queues no fix task", async () => {
+  await withRun(async (dir, repo) => {
+    const agent = join(dir, "priced.sh");
+    writeFileSync(
+      agent,
+      '#!/bin/sh\n' +
+        `printf '%s\\n' '{"model":"no-such-model","input":1,"output":1,"cacheRead":0,"cacheWrite":0}' >> "$LOOM_USAGE_FILE"\n` +
+        'echo "the agent could not do it"\nexit 3\n',
+    );
+    chmodSync(agent, 0o755);
+    await enqueueRun(dir, repo, "c4", "0099-thing", 1_000);
+    const result = await runWith(dir, { AGENT_CMD: agent });
+    assert.equal(result.status, 1);
+    const log = readFileSync(join(dir, "var/log/c4.log"), "utf8");
+    assert.match(log, /^loom: ledger row refused: no rate for .*no-such-model/m);
+    assert.match(log, /^loom: configuration: model "no-such-model" has no rate/m);
+    noFixLeft(dir, await fixJobs(dir));
+  });
+});
+
+test("a work failure beside a configuration one still queues exactly one fix task", async () => {
+  await withRun(async (dir, repo, agent) => {
+    await enqueueRun(dir, repo, "w1", "0099-thing", 1_000);
+    const id = fixJobId("0099-thing", git(repo, "rev-parse", "main"));
+    await runWith(dir, { AGENT_CMD: agent });
+    assert.deepEqual(await fixJobs(dir), [id]);
+    assert.deepEqual(fixFiles(dir), [`${id}.md`]);
   });
 });

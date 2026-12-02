@@ -118,6 +118,7 @@ function outcome(job: Job, result: "succeeded" | "failed", extra: Partial<RunOut
     logPath: "-",
     ledgerRunId: null,
     ledgerError: null,
+    reason: null,
     finished: true,
     error: null,
     startedAt: 0,

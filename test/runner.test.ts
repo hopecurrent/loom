@@ -264,6 +264,12 @@ test("an identity that is not Name <email> refuses the run by name", async () =>
     const result = await run(dir, { AGENT_CMD: agent, LOOM_GIT_IDENTITY: "flax" }, ["--timeout=5000"]);
     assert.equal(result.status, 1);
     assert.match(result.err, /LOOM_GIT_IDENTITY must read "Name <email>"/);
+    assert.match(
+      readFileSync(join(dir, "var/log/i3.log"), "utf8"),
+      /^loom: configuration: LOOM_GIT_IDENTITY must read "Name <email>"; it reads "flax"$/m,
+      "the log names the setting and the value it read",
+    );
+    assert.equal(existsSync(join(dir, "var/fix")), false, "a typo is not work for another agent");
   });
 });
 
