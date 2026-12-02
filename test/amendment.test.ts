@@ -160,6 +160,16 @@ test("an expiry by lane fails once the lane is done", () => {
   );
 });
 
+test("a closed amendment needs no header in the issue it changed", () => {
+  withPlan(
+    {
+      "plan/issues/0011-measure.md": ISSUE.replace(/Amended: .*\n/, ""),
+      "plan/amendments/0001-2026-12-01-price-is-paused.md": AMENDMENT.replace("status: applied", "status: closed"),
+    },
+    (dir) => assert.deepEqual(check(dir), []),
+  );
+});
+
 test("a closed amendment is history, so its expiry is not a fault", () => {
   withPlan(
     {

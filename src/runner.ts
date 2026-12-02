@@ -50,7 +50,12 @@ export const DEFAULT_WORKTREES_DIR = "var/worktrees";
 /** One log per run, named by job id. */
 export const DEFAULT_LOG_DIR = "var/log";
 
-/** One home per run, named by job id. It is created empty and holds no keys. */
+/**
+ * One home per run, named by job id, created empty and holding no keys (0020).
+ * A deployment may name a different home in `LOOM_HOME`: it survives the run, and
+ * it is where a provisioned `.gitconfig` gives the run an identity. Loom reads it
+ * and invents none.
+ */
 export const DEFAULT_HOME_DIR = "var/homes";
 
 /**
@@ -211,7 +216,10 @@ export function agentEnvironment(
   env.PATH ??= "/usr/local/bin:/usr/bin:/bin";
   for (const [name, value] of Object.entries(extra)) env[name] = value;
   env.HOME = home;
-  env.GIT_CONFIG_GLOBAL = "/dev/null";
+  // A home that carries a `.gitconfig` was provisioned by the deployment, and it
+  // is the only configuration the child reads. An empty home reads none.
+  const gitconfig = join(home, ".gitconfig");
+  env.GIT_CONFIG_GLOBAL = existsSync(gitconfig) ? gitconfig : "/dev/null";
   env.GIT_CONFIG_SYSTEM = "/dev/null";
   env.GIT_TERMINAL_PROMPT = "0";
   for (const name of CREDENTIAL_VARIABLES) delete env[name];
@@ -697,10 +705,17 @@ export async function runJob(
       throw new RunnerError("AGENT_CMD is required");
     }
 
-    // Per run, and empty: a retried job does not inherit an earlier attempt's home.
-    const home = join(resolve(cwd, DEFAULT_HOME_DIR), id);
-    rmSync(home, { recursive: true, force: true });
+    // Per run, and empty: a retried job does not inherit an earlier attempt's
+    // home. A deployment that names `LOOM_HOME` keeps one home, and it is never
+    // wiped: it holds what the deployment provisioned, and nothing a run writes
+    // is a credential (0020).
+    const named = env.LOOM_HOME?.trim();
+    const home = named === undefined || named === ""
+      ? join(resolve(cwd, DEFAULT_HOME_DIR), id)
+      : resolve(cwd, named);
+    if (named === undefined || named === "") rmSync(home, { recursive: true, force: true });
     mkdirSync(home, { recursive: true });
+    appendLog(logPath, `loom: home ${home}`);
 
     const childEnv = agentEnvironment(env, {
       LOOM_JOB_ID: job.id,

@@ -211,6 +211,34 @@ test("a successful run leaves one worktree, one log, one branch and a ledger row
   });
 });
 
+test("a provisioned home gives the run its identity, and the run never wipes it", async () => {
+  await withTemp(async (dir) => {
+    const repo = makeRepo(dir);
+    const home = join(dir, "var/home");
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = flax\n\temail = flax@example.com\n");
+    writeFileSync(join(home, "keep.txt"), "provisioned by the deployment\n");
+    const agent = writeScript(
+      dir,
+      "who",
+      [
+        "git var GIT_AUTHOR_IDENT > who.txt",
+        "printf 'made\n' > a.txt",
+        "git add a.txt who.txt",
+        "git commit -q -m work",
+      ].join("\n"),
+    );
+    await enqueue(dir, repo, "h1");
+
+    const result = await run(dir, { AGENT_CMD: agent, LOOM_HOME: "var/home" }, ["--timeout=5000"]);
+    assert.equal(result.status, 0, result.err);
+    const who = readFileSync(join(dir, "var/worktrees/h1/who.txt"), "utf8");
+    assert.match(who, /^flax <flax@example\.com>/, who);
+    assert.ok(existsSync(join(home, "keep.txt")), "a named home is never wiped");
+    assert.match(readFileSync(join(dir, "var/log/h1.log"), "utf8"), /loom: home .*var\/home/);
+  });
+});
+
 test("a run that commits nothing is a failure, whatever the exit code", async () => {
   await withTemp(async (dir) => {
     const repo = makeRepo(dir);

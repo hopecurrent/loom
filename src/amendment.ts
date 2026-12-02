@@ -169,7 +169,9 @@ export function checkAmendments(options: CheckOptions): AmendmentProblem[] {
       if ((parsed.sections[section] ?? "") === "") fail(`missing "${section}"`);
     }
 
-    for (const id of parsed.affects) {
+    // A closed amendment has done its work: the issue's text has caught up, and
+    // the pointer may go. An applied one still governs, so the issue names it.
+    for (const id of parsed.status === "applied" ? parsed.affects : []) {
       const matches = globSync(`${issuesDir}/${id}*.md`);
       if (matches.length === 0) {
         fail(`affects ${id}, and ${issuesDir}/${id}*.md does not exist`);

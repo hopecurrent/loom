@@ -2,7 +2,7 @@
 affects: [0011]
 owner: the owner
 expires: 0011
-status: applied
+status: closed
 ---
 # The cost clauses pause
 

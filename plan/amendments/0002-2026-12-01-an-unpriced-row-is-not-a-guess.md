@@ -2,7 +2,7 @@
 affects: [0002]
 owner: the owner
 expires: 0011
-status: applied
+status: closed
 ---
 # An unpriced row is not a guess
 
