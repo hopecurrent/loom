@@ -32,6 +32,12 @@ while read -r local_ref local_sha _; do
   # remote does not already have. A finding on published history cannot be fixed
   # by refusing the next push; a finding on a new commit can.
   new="$(git rev-list "$local_sha" --not --remotes 2>/dev/null || true)"
+  # The sanitizer prints history findings two ways: `commit <short>: ...` for a
+  # commit's own text, and `<short>:<path>: ...` for a line of its diff. Both name
+  # a commit by its first twelve characters, so both are compared as prefixes.
+  is_new() {
+    printf '%s\n' "$new" | cut -c1-12 | grep -qxF -- "$1"
+  }
   report="$tool_dir/report.$$"
   if [ -f "$terms" ]; then
     python3 "$tool" --root . --tree --history "$local_sha" --terms "$terms" >"$report" 2>&1 || true
@@ -47,9 +53,11 @@ while read -r local_ref local_sha _; do
       commit\ *)
         sha=${line#commit }
         sha=${sha%%:*}
-        if printf '%s\n' "$new" | grep -qxF -- "$sha"; then
-          printf '%s\n' "$line" >>"$kept"
-        fi
+        if is_new "$sha"; then printf '%s\n' "$line" >>"$kept"; fi
+        ;;
+      [0-9a-f][0-9a-f][0-9a-f][0-9a-f]*)
+        sha=${line%%:*}
+        if is_new "$sha"; then printf '%s\n' "$line" >>"$kept"; fi
         ;;
       *)
         printf '%s\n' "$line" >>"$kept"

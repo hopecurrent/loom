@@ -52,11 +52,19 @@ export const DEFAULT_LOG_DIR = "var/log";
 
 /**
  * One home per run, named by job id, created empty and holding no keys (0020).
- * A deployment may name a different home in `LOOM_HOME`: it survives the run, and
- * it is where a provisioned `.gitconfig` gives the run an identity. Loom reads it
- * and invents none.
+ * There is no shared home: a home that survives would carry one run's state into
+ * the next, and the point of a run is that nothing does.
  */
 export const DEFAULT_HOME_DIR = "var/homes";
+
+/**
+ * Who a run's commits are by. An empty home leaves git with no identity, and git
+ * then invents one from the OS account: the machine's owner, its hostname, and an
+ * address built from both. Those are publication terms on this desk. The
+ * deployment names an identity in `LOOM_GIT_IDENTITY` ("Name <email>"), and the
+ * default names a machine, not a person.
+ */
+export const DEFAULT_GIT_IDENTITY = "loom <loom@localhost>";
 
 /**
  * Where the local adapter keeps the report it asks the child for: beside the
@@ -218,8 +226,7 @@ export function agentEnvironment(
   env.HOME = home;
   // A home that carries a `.gitconfig` was provisioned by the deployment, and it
   // is the only configuration the child reads. An empty home reads none.
-  const gitconfig = join(home, ".gitconfig");
-  env.GIT_CONFIG_GLOBAL = existsSync(gitconfig) ? gitconfig : "/dev/null";
+  env.GIT_CONFIG_GLOBAL = "/dev/null";
   env.GIT_CONFIG_SYSTEM = "/dev/null";
   env.GIT_TERMINAL_PROMPT = "0";
   for (const name of CREDENTIAL_VARIABLES) delete env[name];
@@ -568,6 +575,16 @@ function safeId(id: string): string {
   return id;
 }
 
+/** `Name <email>`, from the deployment or the default machine identity. */
+export function gitIdentity(value: string | undefined): { name: string; email: string } {
+  const raw = (value ?? "").trim() === "" ? DEFAULT_GIT_IDENTITY : (value ?? "").trim();
+  const parsed = /^(.+?)\s*<([^<>\s]+)>$/.exec(raw);
+  if (parsed === null) {
+    throw new RunnerError(`LOOM_GIT_IDENTITY must read "Name <email>"; it reads ${JSON.stringify(raw)}`);
+  }
+  return { name: (parsed[1] ?? "").trim(), email: parsed[2] ?? "" };
+}
+
 /** The commit a ref names, or null when git cannot say. `base` may be a branch name. */
 function refTip(worktree: string, ref: string): string | null {
   try {
@@ -709,15 +726,17 @@ export async function runJob(
     // home. A deployment that names `LOOM_HOME` keeps one home, and it is never
     // wiped: it holds what the deployment provisioned, and nothing a run writes
     // is a credential (0020).
-    const named = env.LOOM_HOME?.trim();
-    const home = named === undefined || named === ""
-      ? join(resolve(cwd, DEFAULT_HOME_DIR), id)
-      : resolve(cwd, named);
-    if (named === undefined || named === "") rmSync(home, { recursive: true, force: true });
+    const home = join(resolve(cwd, DEFAULT_HOME_DIR), id);
+    rmSync(home, { recursive: true, force: true });
     mkdirSync(home, { recursive: true });
-    appendLog(logPath, `loom: home ${home}`);
+    const identity = gitIdentity(env.LOOM_GIT_IDENTITY);
+    appendLog(logPath, `loom: home ${home} commits as ${identity.name} <${identity.email}>`);
 
     const childEnv = agentEnvironment(env, {
+      GIT_AUTHOR_NAME: identity.name,
+      GIT_AUTHOR_EMAIL: identity.email,
+      GIT_COMMITTER_NAME: identity.name,
+      GIT_COMMITTER_EMAIL: identity.email,
       LOOM_JOB_ID: job.id,
       LOOM_JOB_FENCE: String(lease.fence),
       LOOM_REPO: job.repo,

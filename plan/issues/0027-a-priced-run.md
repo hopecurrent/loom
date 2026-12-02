@@ -18,8 +18,8 @@ the ledger's rates table ↔ the model the deployment says it ran
 
 ## What to build
 
-- one run of `plan/issues/0025-the-plan-says-what-is-open.md` with the
-  deployment's home and no unpriced allowance: `LOOM_HOME=var/home`, and not
+- one run of `plan/issues/0025-the-plan-says-what-is-open.md` with an
+  identity and no unpriced allowance: `LOOM_GIT_IDENTITY`, and not
   `LOOM_ALLOW_UNPRICED`. Its row must carry a price.
 - the deployment reports `responseModel`, so the row names the model that
   answered rather than the alias the deployment requested.
@@ -34,7 +34,7 @@ the ledger's rates table ↔ the model the deployment says it ran
 
 1. The cost in `plan/measurements.md` equals the ledger row for that run.
 2. Nobody invents a rate. A missing price refuses the row, as `0002` says.
-3. The run's home holds no credential that can write the remote (`0020`).
+3. The run's home stays per run and empty (`0020`).
 4. The second run of the task stays the comparison it already is.
 
 ## Mechanism, by tier
@@ -62,7 +62,8 @@ turns out to be the case.
 ## Verification
 
 ```sh
-LOOM_HOME=var/home AGENT_CMD=$PWD/var/agent.sh ./bin/loom run --worker=desk
+LOOM_GIT_IDENTITY="flax <flax@bots.noreply.github.com>" \
+  AGENT_CMD=$PWD/var/agent.sh ./bin/loom run --worker=desk
 ./bin/loom cost report
 sqlite3 -header var/loom.db "select run_id, model, usd_est_micro, rates_version from runs"
 ```

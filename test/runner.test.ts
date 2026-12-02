@@ -9,6 +9,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -211,31 +212,58 @@ test("a successful run leaves one worktree, one log, one branch and a ledger row
   });
 });
 
-test("a provisioned home gives the run its identity, and the run never wipes it", async () => {
+test("a run commits under an identity the deployment names, never the desk's", async () => {
   await withTemp(async (dir) => {
     const repo = makeRepo(dir);
-    const home = join(dir, "var/home");
-    mkdirSync(home, { recursive: true });
-    writeFileSync(join(home, ".gitconfig"), "[user]\n\tname = flax\n\temail = flax@example.com\n");
-    writeFileSync(join(home, "keep.txt"), "provisioned by the deployment\n");
     const agent = writeScript(
       dir,
       "who",
       [
         "git var GIT_AUTHOR_IDENT > who.txt",
-        "printf 'made\n' > a.txt",
+        "printf 'made\\n' > a.txt",
         "git add a.txt who.txt",
         "git commit -q -m work",
       ].join("\n"),
     );
-    await enqueue(dir, repo, "h1");
+    await enqueue(dir, repo, "i1");
 
-    const result = await run(dir, { AGENT_CMD: agent, LOOM_HOME: "var/home" }, ["--timeout=5000"]);
-    assert.equal(result.status, 0, result.err);
-    const who = readFileSync(join(dir, "var/worktrees/h1/who.txt"), "utf8");
-    assert.match(who, /^flax <flax@example\.com>/, who);
-    assert.ok(existsSync(join(home, "keep.txt")), "a named home is never wiped");
-    assert.match(readFileSync(join(dir, "var/log/h1.log"), "utf8"), /loom: home .*var\/home/);
+    const plain = await run(dir, { AGENT_CMD: agent }, ["--timeout=5000"]);
+    assert.equal(plain.status, 0, plain.err);
+    assert.match(
+      readFileSync(join(dir, "var/worktrees/i1/who.txt"), "utf8"),
+      /^loom <loom@localhost>/,
+      "with no setting, the identity names a machine and no person",
+    );
+    assert.match(readFileSync(join(dir, "var/log/i1.log"), "utf8"), /commits as loom <loom@localhost>/);
+
+    const home = join(dir, "var/homes/i1");
+    assert.deepEqual(readdirSync(home), [], "the home is per run and holds nothing");
+
+    await enqueue(dir, repo, "i2");
+    const named = await run(
+      dir,
+      {
+        AGENT_CMD: agent,
+        LOOM_GIT_IDENTITY: "flax <flax@bots.noreply.github.com>",
+      },
+      ["--timeout=5000"],
+    );
+    assert.equal(named.status, 0, named.err);
+    assert.match(
+      readFileSync(join(dir, "var/worktrees/i2/who.txt"), "utf8"),
+      /^flax <flax@bots\.noreply\.github\.com>/,
+    );
+  });
+});
+
+test("an identity that is not Name <email> refuses the run by name", async () => {
+  await withTemp(async (dir) => {
+    const repo = makeRepo(dir);
+    const agent = writeScript(dir, "noop", "printf 'x\\n' > a.txt");
+    await enqueue(dir, repo, "i3");
+    const result = await run(dir, { AGENT_CMD: agent, LOOM_GIT_IDENTITY: "flax" }, ["--timeout=5000"]);
+    assert.equal(result.status, 1);
+    assert.match(result.err, /LOOM_GIT_IDENTITY must read "Name <email>"/);
   });
 });
 
