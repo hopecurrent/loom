@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# A worker: claim one job and run it with the runner module.
+#
+# Loom hands out custody and runs the gate; a worker is its own program. The job
+# carries its repository, base and task, so this script names none of them. The
+# runner module prepares the worktree, gives the agent a home of its own, holds
+# the lease while the agent runs, reports the outcome the agent's exit status
+# and commits decide, and writes the run's ledger row. The weaver takes a green
+# branch to main; a worker does not.
+#
+#   bin/loom-worker [--loop] [--worker=NAME] [--ttl=MS] [--timeout=MS] [--session=ID] [--project=NAME]
+#
+# --loop: after each run, claim again. With nothing queued, wait LOOM_IDLE_MS
+# (default 15000) and try again.
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+
+loop=0
+args=()
+for arg in "$@"; do
+  if [ "$arg" = "--loop" ]; then
+    loop=1
+  else
+    args+=("$arg")
+  fi
+done
+
+# A worker names its model. Inheriting the owner's default is the fault this
+# prevents: the run would bill and run as whatever the owner happens to use.
+export LOOM_MODEL="${LOOM_MODEL:-deepseek/deepseek-v4.1-flash-1017}"
+thinking="${LOOM_THINKING:-off}"
+agent_dir="${LOOM_AGENT_DIR:-$root/var/agent}"
+idle_ms="${LOOM_IDLE_MS:-15000}"
+
+# A worker proves it will not bill or run as the owner before it spends a token.
+check=(worker check "--agent-dir=$agent_dir")
+if [ -n "${LOOM_OWNER_AUTH:-}" ]; then
+  check+=("--owner-auth=$LOOM_OWNER_AUTH")
+fi
+"$root/bin/loom" "${check[@]}" || {
+  echo "loom-worker: preflight refused; not starting" >&2
+  exit 2
+}
+
+# The agent is AGENT_CMD when set, else the deployment's script. The run's
+# environment is an allowlist, so the model reaches the agent in its command.
+agent="${AGENT_CMD:-$(printf '%q' "$root/var/agent.sh")}"
+AGENT_CMD="env LOOM_MODEL=$(printf '%q' "$LOOM_MODEL") LOOM_THINKING=$(printf '%q' "$thinking") $agent"
+export AGENT_CMD
+
+# One job: claim it, run it, report it. The status is the runner's.
+run_one() {
+  node "$root/src/worker-main.ts" ${args[@]+"${args[@]}"}
+}
+
+if [ "$loop" -eq 0 ]; then
+  status=0
+  run_one || status=$?
+  exit "$status"
+fi
+
+while true; do
+  status=0
+  out="$(run_one)" || status=$?
+  printf '%s\n' "$out"
+  # 2 is a refusal before any run (the store, a flag): trying again repeats it.
+  if [ "$status" -eq 2 ]; then
+    exit 2
+  fi
+  if [ "$out" = "nothing to claim" ]; then
+    sleep "$((idle_ms / 1000)).$(printf '%03d' "$((idle_ms % 1000))")"
+  fi
+done

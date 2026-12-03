@@ -1026,8 +1026,22 @@ export function describeFix(job: Job, result: FixResult): string {
 }
 
 /**
- * `loom run`: claim one job, run it, report it. One process, one job; the
- * caller decides how many run.
+ * The weaver a job belongs to, when a weaver enqueued it: its source reads
+ * `weaver:<id>`. The run's ledger row carries that id, so the weaver's sentence
+ * reports what its runs cost.
+ */
+export function weaverOf(job: Job): string | null {
+  const prefix = "weaver:";
+  if (!job.source.startsWith(prefix)) return null;
+  const id = job.source.slice(prefix.length);
+  return id === "" ? null : id;
+}
+
+/**
+ * The worker program's body (`src/worker-main.ts`, `bin/loom-worker`): claim
+ * one job, run it, report it. One process, one job; how many run at once is how
+ * many workers are started. `--session` names the ledger row's session; without
+ * it a weaver's job names its weaver.
  */
 export async function runnerCommand(
   argv: readonly string[],
@@ -1066,7 +1080,7 @@ export async function runnerCommand(
       timeoutMs,
       ttlMs,
       project: textFlag(flags, "project"),
-      sessionId: textFlag(flags, "session") ?? null,
+      sessionId: textFlag(flags, "session") ?? weaverOf(job),
       now,
       jobs: store,
     });
