@@ -3,7 +3,7 @@
  * Expiry: when a lease stops being custody, and how a live one is renewed.
  *
  * The boundary is the point. At `until` the fleet may already be handing the
- * job on, so a heartbeat exactly at `until` is too late. Every function takes
+ * job on, so a hold exactly at `until` is too late. Every function takes
  * `now`; none of them reads a clock.
  */
 
@@ -11,7 +11,7 @@ import type { Lease } from "./states.ts";
 
 /**
  * A lease is dead once `now` reaches `until`. The boundary is inclusive: at
- * `until` the fleet may already be handing the job on, so a heartbeat at
+ * `until` the fleet may already be handing the job on, so a hold at
  * exactly `until` is too late.
  */
 export function expired(lease: Lease, now: number): boolean {
@@ -19,13 +19,13 @@ export function expired(lease: Lease, now: number): boolean {
 }
 
 /**
- * A heartbeat moves the deadline to `now + ttl`, and is accepted only while
+ * A hold moves the deadline to `now + ttl`, and is accepted only while
  * the lease is still live. It never changes the fence: a renewal is the same
  * attempt, and expiry is the only thing that ends one.
  *
- * Returns the renewed lease, or `undefined` when the heartbeat is too late.
+ * Returns the renewed lease, or `undefined` when the hold is too late.
  */
-export function heartbeat(
+export function hold(
   lease: Lease,
   now: number,
   ttlMs: number,

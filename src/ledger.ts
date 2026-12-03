@@ -136,7 +136,7 @@ export interface Report {
   reconciled: Reconciliation[];
   byProject: Bucket[];
   byKind: Bucket[];
-  bySession: Bucket[];
+  byWeaver: Bucket[];
   byIssue: Bucket[];
 }
 
@@ -409,7 +409,7 @@ export class Ledger {
       reconciled,
       byProject: bucket("project"),
       byKind: bucket("kind"),
-      bySession: bucket("coalesce(session_id, 'unassigned')"),
+      byWeaver: bucket("coalesce(session_id, 'unassigned')"),
       byIssue: bucket("coalesce(cast(issue AS TEXT), 'unassigned')"),
     };
   }

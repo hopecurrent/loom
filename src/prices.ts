@@ -12,16 +12,16 @@
  */
 
 /** Bumped whenever a rate changes, so every row says which prices priced it. */
-export const PRICES_VERSION = "2026-11-29.1";
+export const PRICES_VERSION = "2026-12-03.1";
 
 /** The date the numbers below were read from the sources. */
-export const PRICES_SOURCE_DATE = "2026-11-29";
+export const PRICES_SOURCE_DATE = "2026-12-03";
 
 /** Where they came from, so a rate can be argued with. */
 export const PRICES_SOURCE = [
   "research/02-hosting.md (E2B: $0.000014/vCPU/s + $0.0000045/GiB/s)",
   "research/03-cache-and-disk.md (R2: $0.015/GB-month)",
-  "research/05-model-cost.md (per-million-token table, 2026-11-29)",
+  "~/.pi/agent/models-store.json (openrouter cost block, 2026-12-03): the model ids and prices a worker can actually reach",
 ].join("; ");
 
 /** What a rate prices. Compute kinds are provisioned shape; model kinds are tokens. */
@@ -116,13 +116,12 @@ export const PRICES: readonly Rate[] = [
     // $0.015/GB-month ÷ 30 = $0.0005/GB-day = 500 micro-USD.
     microUsdPerUnit: 500,
   },
-  ...modelRates("claude-opus-5.5", 4_000_000, 20_000_000, 200_000, 5_000_000),
-  ...modelRates("claude-sonnet-5.5", 2_000_000, 10_000_000, 100_000, 2_500_000),
-  ...modelRates("claude-haiku-5.5", 100_000, 500_000, 10_000, 125_000),
-  ...modelRates("claude-haiku-5.5-long", 500_000, 2_500_000, 50_000, 625_000),
-  ...modelRates("gpt-6.2-sol", 2_000_000, 10_000_000, 100_000, null),
-  ...modelRates("gpt-6.1-terra", 500_000, 2_500_000, 25_000, null),
-  ...modelRates("gpt-6-luna", 50_000, 250_000, 5_000, null),
+  // The worker's model: $0.02 in, $0.20 out, $0.001 cache read, $0 cache
+  // write per million tokens, over the openrouter catalog's cost block.
+  ...modelRates("deepseek-v4.1-flash-1017", 20_000, 200_000, 1_000, 0),
+  // A stronger model, for a task that needs one: $0.86711 / $1.5228 / $0.2
+  // / $0 per million tokens.
+  ...modelRates("deepseek-v4-pro", 867_110, 1_522_800, 200_000, 0),
 ];
 
 /**

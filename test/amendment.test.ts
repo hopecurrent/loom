@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { amendmentCommand, checkAmendments, laneState, readAmendment } from "../src/amendment.ts";
 
-const NOW = new Date("2026-12-01T12:00:00Z");
+const NOW = new Date("2026-12-03T12:00:00Z");
 
 /** A plan directory with the issues, amendments and lanes a fixture needs. */
 function withPlan(
@@ -50,7 +50,7 @@ Nothing; this governs the cost clause.
 const ISSUE = `---
 id: 0011-measure
 ---
-Amended: 0001-2026-12-01-price-is-paused.md — cost deferred
+Amended: 0001-2026-12-03-price-is-paused.md — cost deferred
 
 # Task: measure
 
@@ -61,7 +61,7 @@ Time and the verdict.
 
 function check(dir: string, now = NOW) {
   return checkAmendments({
-    amendments: [join(dir, "plan/amendments/0001-2026-12-01-price-is-paused.md")],
+    amendments: [join(dir, "plan/amendments/0001-2026-12-03-price-is-paused.md")],
     issuesDir: join(dir, "plan/issues"),
     lanes: join(dir, "LANES.md"),
     now,
@@ -72,7 +72,7 @@ test("a pair that holds together passes", () => {
   withPlan(
     {
       "plan/issues/0011-measure.md": ISSUE,
-      "plan/amendments/0001-2026-12-01-price-is-paused.md": AMENDMENT,
+      "plan/amendments/0001-2026-12-03-price-is-paused.md": AMENDMENT,
       "LANES.md": "| id | what | whose | state | waits on | branch | doc |\n|---|---|---|---|---|---|---|\n| 0011 | measure | session | open | — | — | x.md |\n",
     },
     (dir) => assert.deepEqual(check(dir), []),
@@ -83,13 +83,13 @@ test("an issue that does not name the amendment is refused", () => {
   withPlan(
     {
       "plan/issues/0011-measure.md": ISSUE.replace(/Amended: .*\n/, ""),
-      "plan/amendments/0001-2026-12-01-price-is-paused.md": AMENDMENT,
+      "plan/amendments/0001-2026-12-03-price-is-paused.md": AMENDMENT,
       "LANES.md": "| id | what | whose | state | waits on | branch | doc |\n|---|---|---|---|---|---|---|\n| 0011 | measure | session | open | — | — | x.md |\n",
     },
     (dir) => {
       const problems = check(dir);
       assert.equal(problems.length, 1);
-      assert.match(problems[0]?.problem ?? "", /does not name 0001-2026-12-01-price-is-paused\.md/);
+      assert.match(problems[0]?.problem ?? "", /does not name 0001-2026-12-03-price-is-paused\.md/);
     },
   );
 });
@@ -103,7 +103,7 @@ test("a term is refused for each thing it does not state", () => {
     ["section", AMENDMENT.replace("## What it says now", "## Afterwards"), /missing "What it says now"/],
   ] as const) {
     withPlan(
-      { "plan/issues/0011-measure.md": ISSUE, "plan/amendments/0001-2026-12-01-price-is-paused.md": text },
+      { "plan/issues/0011-measure.md": ISSUE, "plan/amendments/0001-2026-12-03-price-is-paused.md": text },
       (dir) => {
         const problems = check(dir).map((problem) => problem.problem);
         assert.ok(
@@ -119,7 +119,7 @@ test("an amendment that names an issue with no file is refused", () => {
   withPlan(
     {
       "plan/issues/0011-measure.md": ISSUE,
-      "plan/amendments/0001-2026-12-01-price-is-paused.md": AMENDMENT.replace("[0011]", "[0011, 0099]"),
+      "plan/amendments/0001-2026-12-03-price-is-paused.md": AMENDMENT.replace("[0011]", "[0011, 0099]"),
     },
     (dir) => {
       const problems = check(dir).map((problem) => problem.problem);
@@ -131,7 +131,7 @@ test("an amendment that names an issue with no file is refused", () => {
 test("an expiry by date has arrived or not, against the clock the caller passes", () => {
   const dated = AMENDMENT.replace("expires: 0011", "expires: 2026-11-01");
   withPlan(
-    { "plan/issues/0011-measure.md": ISSUE, "plan/amendments/0001-2026-12-01-price-is-paused.md": dated },
+    { "plan/issues/0011-measure.md": ISSUE, "plan/amendments/0001-2026-12-03-price-is-paused.md": dated },
     (dir) => {
       assert.match(check(dir)[0]?.problem ?? "", /expired on 2026-11-01/);
       assert.deepEqual(check(dir, new Date("2026-10-01T00:00:00Z")), []);
@@ -145,7 +145,7 @@ test("an expiry by lane fails once the lane is done", () => {
   withPlan(
     {
       "plan/issues/0011-measure.md": ISSUE,
-      "plan/amendments/0001-2026-12-01-price-is-paused.md": AMENDMENT,
+      "plan/amendments/0001-2026-12-03-price-is-paused.md": AMENDMENT,
       "LANES.md": lanes("done"),
     },
     (dir) => assert.match(check(dir)[0]?.problem ?? "", /outlived 0011/),
@@ -153,7 +153,7 @@ test("an expiry by lane fails once the lane is done", () => {
   withPlan(
     {
       "plan/issues/0011-measure.md": ISSUE,
-      "plan/amendments/0001-2026-12-01-price-is-paused.md": AMENDMENT,
+      "plan/amendments/0001-2026-12-03-price-is-paused.md": AMENDMENT,
       "LANES.md": lanes("open"),
     },
     (dir) => assert.deepEqual(check(dir), []),
@@ -164,7 +164,7 @@ test("a closed amendment needs no header in the issue it changed", () => {
   withPlan(
     {
       "plan/issues/0011-measure.md": ISSUE.replace(/Amended: .*\n/, ""),
-      "plan/amendments/0001-2026-12-01-price-is-paused.md": AMENDMENT.replace("status: applied", "status: closed"),
+      "plan/amendments/0001-2026-12-03-price-is-paused.md": AMENDMENT.replace("status: applied", "status: closed"),
     },
     (dir) => assert.deepEqual(check(dir), []),
   );
@@ -174,7 +174,7 @@ test("a closed amendment is history, so its expiry is not a fault", () => {
   withPlan(
     {
       "plan/issues/0011-measure.md": ISSUE,
-      "plan/amendments/0001-2026-12-01-price-is-paused.md": AMENDMENT.replace("status: applied", "status: closed")
+      "plan/amendments/0001-2026-12-03-price-is-paused.md": AMENDMENT.replace("status: applied", "status: closed")
         .replace("expires: 0011", "expires: 2026-11-01"),
     },
     (dir) => assert.deepEqual(check(dir), []),
@@ -183,16 +183,16 @@ test("a closed amendment is history, so its expiry is not a fault", () => {
 
 test("a file with no front matter is refused by name", () => {
   withPlan(
-    { "plan/amendments/0001-2026-12-01-price-is-paused.md": "# no terms\n" },
+    { "plan/amendments/0001-2026-12-03-price-is-paused.md": "# no terms\n" },
     (dir) => assert.match(check(dir)[0]?.problem ?? "", /no front matter/),
   );
 });
 
 test("readAmendment returns terms, not prose", () => {
   withPlan(
-    { "plan/amendments/0001-2026-12-01-price-is-paused.md": AMENDMENT },
+    { "plan/amendments/0001-2026-12-03-price-is-paused.md": AMENDMENT },
     (dir) => {
-      const parsed = readAmendment(join(dir, "plan/amendments/0001-2026-12-01-price-is-paused.md"));
+      const parsed = readAmendment(join(dir, "plan/amendments/0001-2026-12-03-price-is-paused.md"));
       assert.ok(!("problem" in parsed));
       assert.deepEqual(parsed.affects, ["0011"]);
       assert.equal(parsed.status, "applied");
@@ -215,9 +215,9 @@ test("laneState reads the state cell of one row", () => {
 
 test("the command line: one line per problem, and exit codes", () => {
   withPlan(
-    { "plan/issues/0011-measure.md": ISSUE, "plan/amendments/0001-2026-12-01-price-is-paused.md": AMENDMENT },
+    { "plan/issues/0011-measure.md": ISSUE, "plan/amendments/0001-2026-12-03-price-is-paused.md": AMENDMENT },
     (dir) => {
-      const file = join(dir, "plan/amendments/0001-2026-12-01-price-is-paused.md");
+      const file = join(dir, "plan/amendments/0001-2026-12-03-price-is-paused.md");
       const out: string[] = [];
       const err: string[] = [];
       const io = { out: (line: string) => out.push(line), err: (line: string) => err.push(line) };
@@ -232,7 +232,7 @@ test("the command line: one line per problem, and exit codes", () => {
       );
       assert.equal(usage.length, 1);
 
-      const retired = join(dir, "plan/amendments/0002-2026-12-01-late.md");
+      const retired = join(dir, "plan/amendments/0002-2026-12-03-late.md");
       writeFileSync(retired, AMENDMENT.replace("expires: 0011", "expires: 2026-01-01"));
       const again: string[] = [];
       assert.equal(
@@ -240,7 +240,7 @@ test("the command line: one line per problem, and exit codes", () => {
         1,
       );
       assert.ok(again.some((line) => /expired on 2026-01-01/.test(line)), JSON.stringify(again));
-      assert.ok(again.some((line) => /does not name 0002-2026-12-01-late\.md/.test(line)));
+      assert.ok(again.some((line) => /does not name 0002-2026-12-03-late\.md/.test(line)));
     },
   );
 });

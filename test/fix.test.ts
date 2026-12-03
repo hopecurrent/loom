@@ -22,9 +22,9 @@ import {
 import type { Failure, FixDeps } from "../src/fix.ts";
 import { land } from "../src/land.ts";
 import type { LandResult } from "../src/land.ts";
-import { healLand, healRun, issueOf, runnerCommand } from "../src/runner.ts";
+import { describeFix, healLand, healRun, issueOf, runnerCommand } from "../src/runner.ts";
 import type { RunOutcome } from "../src/runner.ts";
-import { startSession } from "../src/session.ts";
+import { startWeaver } from "../src/weaver.ts";
 import { Store } from "../src/store.ts";
 import type { Job } from "../src/core/index.ts";
 
@@ -582,27 +582,49 @@ test("a red land (checks-failed or policy) queues one fix task on the failed hea
   });
 });
 
-test("a session heals a failed run, and a red land, without a person", async () => {
+test("a weaver's failed run is healed by its worker, and its red land by the weaver, without a person", async () => {
   await withRun(async (dir, repo) => {
     const clock = { at: Date.UTC(2026, 10, 29, 10, 0, 0) };
     const lines: string[] = [];
-    await startSession(
+    // The worker: each poll, it claims one queued job, finishes it, and heals a
+    // failed run, as the worker program does. The weaver starts no run.
+    let polls = 0;
+    const sleep = async (): Promise<void> => {
+      polls += 1;
+      assert.ok(polls <= 10, "the weaver's two jobs settle within ten polls");
+      const store = Store.open(join(dir, "var/loom.db"));
+      try {
+        const lease = await store.claim("w1", 120_000, clock.at);
+        if (lease === null) return;
+        const job = (await store.job(lease.jobId)) as Job;
+        const result = job.id.endsWith("0099-thing")
+          ? "failed"
+          : job.id.endsWith("0098-fine")
+            ? "succeeded"
+            : undefined;
+        if (result === undefined) return;
+        await store.finish(job.id, lease.fence, result, clock.at);
+        if (result !== "failed") return;
+        const outcome = {
+          jobId: job.id, outcome: result, exitCode: 3, signal: null,
+          timedOut: false, elapsedMs: 10, worktree: join(dir, "none"), branch: `job/${job.id}`,
+          logPath: join(dir, "none.log"), ledgerRunId: null, ledgerError: null, reason: null, finished: true,
+          error: null, startedAt: clock.at, endedAt: clock.at,
+        } as RunOutcome;
+        const fix = await healRun(outcome, job, { cwd: dir, env: { AGENT_CMD: "agent" }, jobs: store, now: () => clock.at });
+        if (fix !== undefined) lines.push(describeFix(job, fix));
+      } finally {
+        store.close();
+      }
+    };
+    await startWeaver(
       { issues: ["0099-thing", "0098-fine"], concurrency: 1, repo, id: "s1" },
       {
         cwd: dir,
         env: { PATH: process.env.PATH },
         now: () => (clock.at += 10),
         out: (line) => lines.push(line),
-        run: async (job, lease, options) => {
-          const result = job.id.endsWith("0099-thing") ? "failed" : "succeeded";
-          await options.jobs?.finish(job.id, lease.fence, result, clock.at);
-          return {
-            jobId: job.id, outcome: result, exitCode: result === "failed" ? 3 : 0, signal: null,
-            timedOut: false, elapsedMs: 10, worktree: join(dir, "none"), branch: `job/${job.id}`,
-            logPath: join(dir, "none.log"), ledgerRunId: null, ledgerError: null, reason: null, finished: true,
-            error: null, startedAt: clock.at, endedAt: clock.at,
-          };
-        },
+        sleep,
         forge: {
           submit: async () => undefined,
           land: async () => ({

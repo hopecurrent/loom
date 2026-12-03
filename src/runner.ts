@@ -730,7 +730,7 @@ export async function runJob(
   let error: string | null = null;
   let reason: FailureReason | null = null;
 
-  let heartbeat: NodeJS.Timeout | undefined;
+  let holdTimer: NodeJS.Timeout | undefined;
   try {
     // Read here, not above, so a setting that cannot be read is a failed run
     // with a log, not a refusal before the run exists.
@@ -776,14 +776,14 @@ export async function runJob(
 
     if (options.jobs !== undefined && ttlMs > 0) {
       const every = Math.max(1, Math.floor(ttlMs / 3));
-      heartbeat = setInterval(() => {
+      holdTimer = setInterval(() => {
         void options.jobs
-          ?.heartbeat(job.id, lease.fence, now(), ttlMs)
+          ?.hold(job.id, lease.fence, now(), ttlMs)
           .then((held) => {
-            if (!held) appendLog(logPath, "loom: heartbeat refused; the fence is stale");
+            if (!held) appendLog(logPath, "loom: hold refused; the fence is stale");
           });
       }, every);
-      heartbeat.unref();
+      holdTimer.unref();
     }
 
     agent = await runAgent({
@@ -804,7 +804,7 @@ export async function runJob(
       appendLog(logPath, `loom: ${error}`);
     }
   } finally {
-    if (heartbeat !== undefined) clearInterval(heartbeat);
+    if (holdTimer !== undefined) clearInterval(holdTimer);
   }
 
   const endedAt = now();

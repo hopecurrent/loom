@@ -5,9 +5,10 @@ import { brokerCommand, USAGE } from "./cli.ts";
 import { costCommand } from "./cost.ts";
 import { issueCommand } from "./issue.ts";
 import { landCommand } from "./land.ts";
-import { runnerCommand } from "./runner.ts";
+
 import { LocalForge } from "./forge.ts";
-import { sessionCommand } from "./session.ts";
+import { weaverCommand } from "./weaver.ts";
+import { workerCommand } from "./worker.ts";
 import { DEFAULT_DB, Store } from "./store.ts";
 
 const argv = process.argv.slice(2);
@@ -35,6 +36,17 @@ if (argv[0] === "amendment") {
   );
 }
 
+// `worker` reads the deployment's config only: it never opens a database.
+if (argv[0] === "worker") {
+  process.exit(
+    workerCommand(argv.slice(1), {
+      out: (line) => console.log(line),
+      err: (line) => console.error(line),
+      env: process.env,
+    }),
+  );
+}
+
 // `land` opens its own lock and record: it never touches the job store.
 if (argv[0] === "land") {
   process.exit(
@@ -46,16 +58,13 @@ if (argv[0] === "land") {
   );
 }
 
-// `run` claims one job, runs one agent in one worktree, and reports it.
-if (argv[0] === "run") process.exit(await runnerCommand(argv.slice(1)));
-
-// `session` enqueues a batch, runs it under a concurrency, and says one sentence.
-// The dispatcher also lands each green branch, one at a time, after its run.
-if (argv[0] === "session") {
+// `weaver` enqueues a batch, monitors it, and says one sentence.
+// Workers execute independently via claim/hold/done/fail; weaver only watches.
+if (argv[0] === "weaver") {
   const now = (): number => Date.now();
   const cwd = process.cwd();
   process.exit(
-    await sessionCommand(argv.slice(1), {
+    await weaverCommand(argv.slice(1), {
       now,
       forge: new LocalForge({ cwd, env: process.env, now }),
     }),

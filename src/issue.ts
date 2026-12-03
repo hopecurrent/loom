@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 /**
- * The issue gate: the five things a task file must state before a session may
+ * The issue gate: the five things a task file must state before a weaver may
  * start. A parser and one result type; the command line only prints it.
  *
  * Every task file states a Definition of done, a Verification, Non-goals and a
@@ -249,7 +249,7 @@ const SUBCOMMANDS = new Set([
   "add",
   "export",
   "report",
-  "session",
+  "weaver",
   "land",
   "issue",
   "exec",
@@ -290,7 +290,7 @@ function namesCommand(body: string): boolean {
   if (/(?:^|[\s"'(])(?:[\w.-]+\/)+[\w.-]+\.(?:ts|tsx|js|mjs|cjs|sh|py|md|json|ya?ml)\b/.test(text)) {
     return true;
   }
-  return /(?:^|\n)\s*(?:node|npm|npx|pnpm|yarn|pytest|make|go|sh|bash|python3?|cargo|loom)\s+(?:--?[\w-]+|test|run|build|check|ci|add|export|report|session|land|issue)\b/.test(
+  return /(?:^|\n)\s*(?:node|npm|npx|pnpm|yarn|pytest|make|go|sh|bash|python3?|cargo|loom)\s+(?:--?[\w-]+|test|run|build|check|ci|add|export|report|weaver|land|issue)\b/.test(
     text,
   );
 }
@@ -308,7 +308,7 @@ function verificationProblem(body: string): string | null {
 }
 
 /**
- * Parse a task file and report whether a session may start from it. Every
+ * Parse a task file and report whether a weaver may start from it. Every
  * missing section is named, not just the first.
  */
 export function parseIssue(markdown: string): IssueReport {
@@ -445,7 +445,7 @@ function files(patterns: readonly string[]): string[] {
   return found;
 }
 
-/** `loom issue check FILE...`: exit 1 when any file cannot start a session. */
+/** `loom issue check FILE...`: exit 1 when any file cannot start a weaver. */
 export function issueCommand(argv: readonly string[], deps: IssueDeps): number {
   const [command, ...patterns] = argv;
   if (command !== "check") {

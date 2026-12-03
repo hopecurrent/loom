@@ -289,8 +289,8 @@ test("a run that commits nothing is a failure, whatever the exit code", async ()
 });
 
 const USAGE_LINES = [
-  { model: "claude-haiku-5.5", input: 1000, output: 200, cacheRead: 3000, cacheWrite: 40 },
-  { model: "claude-haiku-5.5", input: 500, output: 100, cacheRead: 7000, cacheWrite: 60 },
+  { model: "deepseek-v4.1-flash-1017", input: 1000, output: 200, cacheRead: 3000, cacheWrite: 40 },
+  { model: "deepseek-v4.1-flash-1017", input: 500, output: 100, cacheRead: 7000, cacheWrite: 60 },
 ];
 
 test("a child's usage file becomes the one row's counts and model, priced by the rates table", async () => {
@@ -319,14 +319,14 @@ test("a child's usage file becomes the one row's counts and model, priced by the
     assert.ok(existsSync(join(dir, "var/usage/u1.jsonl")), "the report is at var/usage/<id>.jsonl");
     assert.ok(!existsSync(join(dir, "var/var")), "no var/var was made");
     const m = runs[0]?.measured;
-    assert.equal(m?.model, "claude-haiku-5.5");
+    assert.equal(m?.model, "deepseek-v4.1-flash-1017");
     assert.equal(m?.tokensIn, 1500);
     assert.equal(m?.tokensOut, 300);
     assert.equal(m?.tokensCached, 10_000);
     assert.equal(m?.tokensCacheWrite, 100);
-    // 1500 in × 0.1 + 300 out × 0.5 + 10000 cached × 0.01 + 100 write × 0.125 = 412.5 micro-USD
+    // 1500 in × 0.02 + 300 out × 0.2 + 10000 cached × 0.001 + 100 write × 0 = 100 micro-USD
     // of tokens at the shipped rates; compute adds nothing because the row names no shape.
-    assert.equal(runs[0]?.microUsd, 413);
+    assert.equal(runs[0]?.microUsd, 100);
     assert.doesNotMatch(readFileSync(join(dir, "var/log/u1.log"), "utf8"), /usage: the child reported none/);
   });
 });

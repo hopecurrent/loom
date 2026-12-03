@@ -26,7 +26,7 @@ function rate(jobs: Store, now: () => number, out: string[], err: string[]) {
   return { jobs, now, out: (l: string) => out.push(l), err: (l: string) => err.push(l) };
 }
 
-test("enqueue, claim, beat and done, in one transcript", async () => {
+test("enqueue, claim, hold and done, in one transcript", async () => {
   const h = harness();
   assert.equal(await h.run(["enqueue", "--id=j1", "--repo=app", "--task=t.md"]), 0);
   assert.deepEqual(h.lines, ["enqueued j1 for app"]);
@@ -34,8 +34,8 @@ test("enqueue, claim, beat and done, in one transcript", async () => {
   assert.equal(await h.run(["claim", "--worker=w1"]), 0);
   assert.match(h.lines[1], /^claimed j1 w1 1 /);
 
-  assert.equal(await h.run(["beat", "j1", "--fence=1"]), 0);
-  assert.equal(h.lines[2], "beat j1 fence 1");
+  assert.equal(await h.run(["hold", "j1", "--fence=1"]), 0);
+  assert.equal(h.lines[2], "hold j1 fence 1");
 
   assert.equal(await h.run(["done", "j1", "--fence=1"]), 0);
   assert.equal(h.lines[3], "succeeded j1");

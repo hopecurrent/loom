@@ -14,7 +14,7 @@ import type { Measured, RateLookup } from "../src/cost.ts";
 import { PRICES, PRICES_SOURCE_DATE, resolveRate } from "../src/prices.ts";
 import type { Rate, RateKind } from "../src/prices.ts";
 
-const ON = "2026-12-01";
+const ON = PRICES_SOURCE_DATE;
 const shipped: RateLookup = (kind, model) => resolveRate(PRICES, kind, model, ON);
 
 function measured(over: Partial<Measured> = {}): Measured {
@@ -44,11 +44,11 @@ const onePerUnit: RateLookup = (kind: RateKind) => ({
 
 test("a run on a laptop costs its tokens and nothing for compute", () => {
   const { microUsd, cpuBasis } = estimate(
-    measured({ model: "claude-haiku-5.5", tokensIn: 1_000_000, tokensOut: 100_000, tokensCached: 2_000_000 }),
+    measured({ model: "deepseek-v4.1-flash-1017", tokensIn: 1_000_000, tokensOut: 100_000, tokensCached: 2_000_000 }),
     shipped,
   );
-  // 1M input at $0.10/M + 100k output at $0.50/M + 2M cached at $0.01/M.
-  assert.equal(microUsd, 100_000 + 50_000 + 20_000);
+  // 1M input at $0.02/M + 100k output at $0.20/M + 2M cached at $0.001/M.
+  assert.equal(microUsd, 20_000 + 20_000 + 2_000);
   assert.equal(cpuBasis, "wall");
 });
 
@@ -109,7 +109,7 @@ test("no quantity produces a negative or fractional micro-USD", () => {
               vcpuMilli,
               mib,
               diskMb,
-              model: "claude-sonnet-5.5",
+              model: "deepseek-v4-pro",
               tokensIn,
               tokensOut: tokensIn,
               tokensCached: tokensIn * 3,
@@ -137,7 +137,7 @@ test("a negative quantity is refused, not turned into a negative cost", () => {
     /cannot be negative/,
   );
   assert.throws(
-    () => estimate(measured({ model: "claude-haiku-5.5", tokensIn: -5 }), shipped),
+    () => estimate(measured({ model: "deepseek-v4.1-flash-1017", tokensIn: -5 }), shipped),
     /cannot be negative/,
   );
   assert.throws(
@@ -152,7 +152,7 @@ test("a fractional quantity is refused, not rounded", () => {
     /whole number/,
   );
   assert.throws(
-    () => estimate(measured({ model: "claude-haiku-5.5", tokensIn: 0.5 }), shipped),
+    () => estimate(measured({ model: "deepseek-v4.1-flash-1017", tokensIn: 0.5 }), shipped),
     /whole number/,
   );
 });
@@ -163,13 +163,13 @@ test("a run with no rate for its kind is refused, not guessed", () => {
     /no rate for model_in/,
   );
   assert.throws(() => estimate(measured({ sandboxMs: 1000, vcpuMilli: 1000 }), () => undefined), /no rate for container_cpu/);
-  // GPT models have no cache-write rate: a cache write on one cannot be priced.
+  // A model with no cache-write rate: a cache write on it cannot be priced.
+  const noWrite: RateLookup = (kind, model) =>
+    kind === "model_write"
+      ? undefined
+      : { effectiveFrom: PRICES_SOURCE_DATE, kind, model: model ?? "*", unit: "mtok", microUsdPerUnit: 1 };
   assert.throws(
-    () =>
-      estimate(
-        measured({ model: "gpt-6.2-sol", tokensIn: 1000, tokensCacheWrite: 10 }),
-        shipped,
-      ),
+    () => estimate(measured({ model: "no-write", tokensIn: 1000, tokensCacheWrite: 10 }), noWrite),
     /no rate for model_write/,
   );
   // A rate that is not whole micros is a broken price file, not a roundable cost.
@@ -196,7 +196,7 @@ test("a rate dated after the run does not price it", () => {
     unit: "mtok",
     microUsdPerUnit: 1,
   };
-  const lookup: RateLookup = (kind, model) => resolveRate([future], kind, model, "2026-12-01");
+  const lookup: RateLookup = (kind, model) => resolveRate([future], kind, model, "2026-12-03");
   assert.throws(() => estimate(measured({ model: "m", tokensIn: 10 }), lookup), /no rate/);
 });
 
@@ -216,7 +216,7 @@ test("the command line is parsed by rule, not by hope", () => {
   assert.equal(parseMonth("2026-12"), "2026-12");
   assert.throws(() => parseMonth("2026-13"), CostError);
   assert.throws(() => parseMonth("december"), CostError);
-  assert.equal(parseStamp("--started", "2026-12-01T09:00:00Z"), "2026-12-01T09:00:00Z");
-  assert.throws(() => parseStamp("--started", "2026-12-01T09:00:00+02:00"), CostError);
-  assert.throws(() => parseStamp("--started", "2026-12-01"), CostError);
+  assert.equal(parseStamp("--started", "2026-12-03T09:00:00Z"), "2026-12-03T09:00:00Z");
+  assert.throws(() => parseStamp("--started", "2026-12-03T09:00:00+02:00"), CostError);
+  assert.throws(() => parseStamp("--started", "2026-12-03"), CostError);
 });

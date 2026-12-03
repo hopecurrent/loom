@@ -16,8 +16,8 @@ const RUNS: readonly (RunInput & { expectMicros: number })[] = [
     runId: "r-task",
     project: "loom",
     kind: "task",
-    startedAt: "2026-12-01T09:00:00Z",
-    endedAt: "2026-12-01T09:40:00Z",
+    startedAt: "2026-12-03T09:00:00Z",
+    endedAt: "2026-12-03T09:40:00Z",
     sessionId: "s-1",
     issue: 412,
     repo: "app",
@@ -27,7 +27,7 @@ const RUNS: readonly (RunInput & { expectMicros: number })[] = [
       vcpuMilli: 2000,
       mib: 4096,
       diskMb: 10_000,
-      model: "claude-sonnet-5.5",
+      model: "deepseek-v4-pro",
       tokensIn: 200_000,
       tokensOut: 20_000,
       tokensCached: 1_500_000,
@@ -35,14 +35,14 @@ const RUNS: readonly (RunInput & { expectMicros: number })[] = [
     },
     // cpu 2 vCPU × 0.5 h = 50,400; mem 4 GiB × 0.5 h = 32,400;
     // disk 10 GB × 0.020833 d = 104.166…; tokens 400,000 + 200,000 + 150,000 + 150,000
-    expectMicros: 982_904,
+    expectMicros: 586_782,
   },
   {
     runId: "r-check",
     project: "loom",
     kind: "check",
-    startedAt: "2026-12-01T10:00:00Z",
-    endedAt: "2026-12-01T10:10:00Z",
+    startedAt: "2026-12-03T10:00:00Z",
+    endedAt: "2026-12-03T10:10:00Z",
     sessionId: "s-2",
     issue: null,
     repo: null,
@@ -76,14 +76,14 @@ const RUNS: readonly (RunInput & { expectMicros: number })[] = [
       vcpuMilli: 0,
       mib: 0,
       diskMb: 0,
-      model: "claude-haiku-5.5",
+      model: "deepseek-v4.1-flash-1017",
       tokensIn: 1_000_000,
       tokensOut: 100_000,
       tokensCached: 2_000_000,
       tokensCacheWrite: 0,
     },
     // a design hour on a laptop: tokens only, 100,000 + 50,000 + 20,000
-    expectMicros: 170_000,
+    expectMicros: 42_000,
   },
 ];
 
@@ -163,29 +163,29 @@ test("three synthetic runs total an exact number of micro-USD", () => {
     seed(ledger);
     const report = ledger.report("2026-12");
     assert.equal(report.runs, 3);
-    assert.equal(report.microUsd, 1_161_664);
+    assert.equal(report.microUsd, 637_542);
     assert.equal(report.microUsd, TOTAL);
     assert.equal(report.reconciled.length, 0);
 
     // The parts add up to the whole, by project, kind, session and issue.
     const sum = (buckets: { microUsd: number }[]): number =>
       buckets.reduce((total, bucket) => total + bucket.microUsd, 0);
-    for (const buckets of [report.byProject, report.byKind, report.bySession, report.byIssue]) {
+    for (const buckets of [report.byProject, report.byKind, report.byWeaver, report.byIssue]) {
       assert.equal(sum(buckets), report.microUsd);
     }
 
     assert.deepEqual(report.byProject, [{ key: "loom", runs: 3, microUsd: TOTAL }]);
     assert.deepEqual(report.byKind, [
       { key: "check", runs: 1, microUsd: 8_760 },
-      { key: "design", runs: 1, microUsd: 170_000 },
-      { key: "task", runs: 1, microUsd: 982_904 },
+      { key: "design", runs: 1, microUsd: 42_000 },
+      { key: "task", runs: 1, microUsd: 586_782 },
     ]);
-    assert.deepEqual(report.bySession, [
-      { key: "s-1", runs: 2, microUsd: 1_152_904 },
+    assert.deepEqual(report.byWeaver, [
+      { key: "s-1", runs: 2, microUsd: 628_782 },
       { key: "s-2", runs: 1, microUsd: 8_760 },
     ]);
     assert.deepEqual(report.byIssue, [
-      { key: "412", runs: 2, microUsd: 1_152_904 },
+      { key: "412", runs: 2, microUsd: 628_782 },
       { key: "unassigned", runs: 1, microUsd: 8_760 },
     ]);
   });
@@ -197,7 +197,7 @@ test("every row is whole micros, and says which prices priced it and how cpu was
     for (const row of ledger.runs()) {
       assert.equal(Number.isSafeInteger(row.microUsd), true);
       assert.ok(row.microUsd >= 0);
-      assert.equal(row.ratesVersion, "2026-11-29.1");
+      assert.equal(row.ratesVersion, "2026-12-03.1");
     }
     assert.equal(ledger.runs()[0]?.cpuBasis, "wall");
     assert.equal(ledger.runs()[1]?.cpuBasis, "reported");
@@ -222,15 +222,15 @@ test("the sessions table follows its runs", () => {
         [
           {
             session: "s-1",
-            started: "2026-12-01T09:00:00Z",
-            ended: "2026-12-01T09:40:00Z",
+            started: "2026-12-03T09:00:00Z",
+            ended: "2026-12-03T09:40:00Z",
             issues: 1,
-            micros: 1_152_904,
+            micros: 628_782,
           },
           {
             session: "s-2",
-            started: "2026-12-01T10:00:00Z",
-            ended: "2026-12-01T10:10:00Z",
+            started: "2026-12-03T10:00:00Z",
+            ended: "2026-12-03T10:10:00Z",
             issues: 0,
             micros: 8_760,
           },
@@ -301,7 +301,7 @@ test("a run that ends before it starts is refused", () => {
         ledger.addRun({
           ...(RUNS[1] as RunInput),
           runId: "r-backwards",
-          endedAt: "2026-12-01T09:59:59Z",
+          endedAt: "2026-12-03T09:59:59Z",
         }),
       /ends before it starts/,
     );
@@ -321,7 +321,7 @@ test("a new rate row prices the runs after it, and only those", () => {
     db.prepare(
       `INSERT INTO rates (effective_from, kind, model, unit, micro_usd_per_unit, prices_version, source_date)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    ).run("2026-12-10", "model_in", "claude-haiku-5.5", "mtok", 200_000, "2026-12-10.1", "2026-12-10");
+    ).run("2026-12-10", "model_in", "deepseek-v4.1-flash-1017", "mtok", 200_000, "2026-12-10.1", "2026-12-10");
     db.close();
 
     const second = Ledger.open(dbPath);
@@ -332,11 +332,11 @@ test("a new rate row prices the runs after it, and only those", () => {
     });
     second.close();
 
-    assert.equal(early.microUsd, 170_000);
+    assert.equal(early.microUsd, 42_000);
     // input doubled, the other two rates unchanged: 200,000 + 50,000 + 20,000
-    assert.equal(late.microUsd, 270_000);
+    assert.equal(late.microUsd, 222_000);
     // The row says which prices were in force on its date.
-    assert.equal(early.ratesVersion, "2026-11-29.1");
+    assert.equal(early.ratesVersion, "2026-12-03.1");
     assert.equal(late.ratesVersion, "2026-12-10.1");
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -354,7 +354,7 @@ test("the reconciliation is what the invoice said, next to the estimate", () => 
     db.close();
 
     const report = Ledger.open(dbPath).report("2026-12");
-    assert.equal(report.microUsd, 1_161_664);
+    assert.equal(report.microUsd, 637_542);
     assert.deepEqual(report.reconciled, [{ provider: "e2b", microUsd: 1_000_000 }]);
   });
 });
@@ -402,7 +402,7 @@ test("a repeated export writes the same bytes", () => {
     const est = columns.indexOf("usd_est_micro");
     assert.ok(est > 0, "the header names the money");
     const exported = lines.slice(1).map((line) => Number(line.split(",")[est]));
-    assert.deepEqual(exported, [982_904, 8_760, 170_000]);
+    assert.deepEqual(exported, [586_782, 8_760, 42_000]);
     assert.equal(
       exported.reduce((total, micros) => total + micros, 0),
       TOTAL,
@@ -419,8 +419,8 @@ test("the export follows the ledger: a new run changes the file", () => {
     ledger.addRun({
       ...(RUNS[1] as RunInput),
       runId: "r-check-2",
-      startedAt: "2026-12-02T10:00:00Z",
-      endedAt: "2026-12-02T10:10:00Z",
+      startedAt: "2026-12-03T10:00:00Z",
+      endedAt: "2026-12-03T10:10:00Z",
       sessionId: null,
       issue: 413,
     });

@@ -68,7 +68,7 @@ export interface Event {
 export interface Jobs {
   enqueue(job: JobInput): Promise<Job>;
   claim(worker: string, ttlMs: number, now: number, limits?: Limits): Promise<Lease | null>;
-  heartbeat(id: string, fence: number, now: number, ttlMs?: number): Promise<boolean>;
+  hold(id: string, fence: number, now: number, ttlMs?: number): Promise<boolean>;
   finish(id: string, fence: number, outcome: Outcome, now: number): Promise<boolean>;
   reap(now: number): Promise<number>;
   lease(id: string): Promise<Lease | undefined>;
@@ -318,7 +318,7 @@ export class Store implements Jobs {
    * Extend a live claim. The fence and the deadline are both checked: a stale
    * worker is refused, and `now === until` is already too late.
    */
-  async heartbeat(
+  async hold(
     id: string,
     fence: number,
     now: number,

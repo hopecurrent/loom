@@ -126,9 +126,9 @@ test("a_live_lease_cannot_be_renewed_by_an_old_fence", async () => {
     const claimed = await store.claim("w1", TTL, 100);
     assert.ok(claimed);
 
-    assert.equal(await store.heartbeat(claimed.jobId, claimed.fence, 110), true);
+    assert.equal(await store.hold(claimed.jobId, claimed.fence, 110), true);
     assert.equal(
-      await store.heartbeat(claimed.jobId, 0, 110),
+      await store.hold(claimed.jobId, 0, 110),
       false,
       "a fence that was never granted is refused",
     );
@@ -136,17 +136,17 @@ test("a_live_lease_cannot_be_renewed_by_an_old_fence", async () => {
   });
 });
 
-test("a_heartbeat_exactly_at_the_deadline_is_refused", async () => {
+test("a_hold_exactly_at_the_deadline_is_refused", async () => {
   await withStore(async (store) => {
     await store.enqueue(job("j10", 10));
     const claimed = await store.claim("w1", 10, 100);
     assert.ok(claimed);
     assert.equal(claimed.until, 110);
 
-    assert.equal(await store.heartbeat(claimed.jobId, claimed.fence, 110, 10), false);
+    assert.equal(await store.hold(claimed.jobId, claimed.fence, 110, 10), false);
     assert.equal((await store.lease(claimed.jobId))?.until, 110, "nothing moved");
 
-    assert.equal(await store.heartbeat(claimed.jobId, claimed.fence, 109, 10), true);
+    assert.equal(await store.hold(claimed.jobId, claimed.fence, 109, 10), true);
     assert.equal((await store.lease(claimed.jobId))?.until, 119);
   });
 });

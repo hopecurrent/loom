@@ -6,7 +6,7 @@ import {
   DEFAULT_MAX_ATTEMPTS,
   expired,
   fenceOk,
-  heartbeat,
+  hold,
   nextFence,
   nextStep,
   pick,
@@ -144,7 +144,7 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-test("no sequence of heartbeats revives an expired lease", () => {
+test("no sequence of holds revives an expired lease", () => {
   const rand = mulberry32(0x0003);
   for (let round = 0; round < 200; round += 1) {
     const ttl = 1 + Math.floor(rand() * 100);
@@ -154,10 +154,10 @@ test("no sequence of heartbeats revives an expired lease", () => {
     for (let step = 0; step < 50; step += 1) {
       now += Math.floor(rand() * (ttl + 10));
       const wasExpired = expired(held, now);
-      const renewed = heartbeat(held, now, ttl);
+      const renewed = hold(held, now, ttl);
       if (wasExpired) {
         // At `until` and after it, custody is already someone else's to hand
-        // on: the heartbeat is refused, and no later one revives it.
+        // on: the hold is refused, and no later one revives it.
         assert.equal(renewed, undefined);
       } else {
         assert.ok(renewed);

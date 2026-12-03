@@ -55,13 +55,19 @@ test("compute kinds carry no model; model kinds carry one", () => {
     }
   }
   for (const kind of MODEL_KINDS) {
-    assert.ok(PRICES.some((rate) => rate.kind === kind && rate.model === "claude-sonnet-5.5"));
+    assert.ok(PRICES.some((rate) => rate.kind === kind && rate.model === "deepseek-v4.1-flash-1017"));
   }
 });
 
-test("a model that does not charge for a cache write has no write rate", () => {
-  const sol = PRICES.filter((rate) => rate.model === "gpt-6.2-sol").map((rate) => rate.kind);
-  assert.deepEqual(sol.sort(), ["model_cached", "model_in", "model_out"]);
+test("a model with no write rate cannot be resolved for a cache write", () => {
+  // The shipped models all charge a (zero) cache-write rate. A model with none
+  // is the lookup's job to refuse, so this is a literal rate set, not PRICES.
+  const rates: Rate[] = [
+    { effectiveFrom: PRICES_SOURCE_DATE, kind: "model_in", model: "no-write", unit: "mtok", microUsdPerUnit: 1 },
+    { effectiveFrom: PRICES_SOURCE_DATE, kind: "model_out", model: "no-write", unit: "mtok", microUsdPerUnit: 1 },
+    { effectiveFrom: PRICES_SOURCE_DATE, kind: "model_cached", model: "no-write", unit: "mtok", microUsdPerUnit: 1 },
+  ];
+  assert.equal(resolveRate(rates, "model_write", "no-write", PRICES_SOURCE_DATE), undefined);
 });
 
 test("the rate in force is the latest one at or before the date", () => {
@@ -72,16 +78,16 @@ test("the rate in force is the latest one at or before the date", () => {
     unit: "mtok",
     microUsdPerUnit: 1_000_000,
   };
-  const later: Rate = { ...earlier, effectiveFrom: "2026-12-01", microUsdPerUnit: 2_000_000 };
+  const later: Rate = { ...earlier, effectiveFrom: "2026-12-03", microUsdPerUnit: 2_000_000 };
   const rates = [earlier, later];
   assert.equal(resolveRate(rates, "model_in", "m", "2026-11-15")?.microUsdPerUnit, 1_000_000);
-  assert.equal(resolveRate(rates, "model_in", "m", "2026-12-01")?.microUsdPerUnit, 2_000_000);
+  assert.equal(resolveRate(rates, "model_in", "m", "2026-12-03")?.microUsdPerUnit, 2_000_000);
   assert.equal(resolveRate(rates, "model_in", "m", "2026-10-31"), undefined);
-  assert.equal(resolveRate(rates, "model_in", "other", "2026-12-01"), undefined);
+  assert.equal(resolveRate(rates, "model_in", "other", "2026-12-03"), undefined);
 });
 
 test("compute rates ignore the model name a run passes", () => {
-  const rate = resolveRate(PRICES, "container_cpu", "claude-sonnet-5.5", PRICES_SOURCE_DATE);
+  const rate = resolveRate(PRICES, "container_cpu", "deepseek-v4.1-flash-1017", PRICES_SOURCE_DATE);
   assert.equal(rate?.unit, "vcpu_h");
   assert.equal(rate?.model, ANY_MODEL);
   assert.equal(resolveRate(PRICES, "container_cpu", null, PRICES_SOURCE_DATE)?.unit, "vcpu_h");

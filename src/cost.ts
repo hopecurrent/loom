@@ -285,7 +285,7 @@ function runKindFlag(flags: Record<string, string | true>): RunKind {
 }
 
 const USAGE = `loom cost add --run=ID --project=<name> --kind=design|task|fix|check
-              --started=2026-12-01T09:00:00Z [--ended=...] [--session=ID] [--issue=N] [--repo=NAME]
+              --started=2026-12-01T09:00:00Z [--ended=...] [--weaver=ID] [--issue=N] [--repo=NAME]
               [--vcpu=2] [--mib=4096] [--disk-mb=10240] [--sandbox-ms=1800000] [--cpu-ms=900000]
               [--model=ID] [--tokens-in=N] [--tokens-out=N] [--tokens-cached=N] [--tokens-cache-write=N]
 loom cost report [--month=YYYY-MM]
@@ -334,7 +334,7 @@ function addCommand(flags: Record<string, string | true>, dbPath: string): numbe
       endedAt: flagValue(flags, "ended") === undefined
         ? null
         : parseStamp("--ended", requiredFlag(flags, "ended")),
-      sessionId: flagValue(flags, "session") ?? null,
+      sessionId: flagValue(flags, "weaver") ?? null,
       issue: flagValue(flags, "issue") === undefined ? null : countFlag(flags, "issue"),
       repo: flagValue(flags, "repo") ?? null,
       measured: {
@@ -380,7 +380,7 @@ function reportCommand(flags: Record<string, string | true>, dbPath: string): nu
     for (const [label, buckets] of [
       ["project", report.byProject],
       ["kind", report.byKind],
-      ["session", report.bySession],
+      ["weaver", report.byWeaver],
       ["issue", report.byIssue],
     ] as const) {
       for (const b of buckets) {

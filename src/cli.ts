@@ -10,14 +10,14 @@ export const USAGE = `usage: loom <command>
 
   enqueue --id=ID --repo=NAME --task=PATH [--base=main] [--agent=NAME] [--priority=N]
   claim   --worker=NAME [--ttl=MS]
-  beat    ID --fence=N
+  hold    ID --fence=N
   done    ID --fence=N [--outcome=succeeded|failed]
   fail    ID --fence=N
   reap
   leases
   events  [--after=N]
-  run     [--worker=NAME] [--ttl=MS] [--timeout=MS] [--project=NAME] [--session=ID]
-  session start --issues=a,b,c [--concurrency=N] [--deadline=4h] | show ID
+  weaver  start --issues=a,b,c [--concurrency=N] [--deadline=4h] | show ID
+  worker  check [--agent-dir=PATH] [--provider=NAME] [--owner-auth=PATH]
   cost    add|report|export …   (see: loom cost --help)
   issue   check FILE…          (the sections a task file must state)
   version`;
@@ -97,16 +97,16 @@ export async function brokerCommand(argv: readonly string[], deps: BrokerDeps): 
         out(`claimed ${lease.jobId} ${lease.worker} ${lease.fence} ${new Date(lease.until).toISOString()}`);
         return 0;
       }
-      case "beat": {
+      case "hold": {
         const id = positional[0] ?? text(flags, "id") ?? "";
         const fence = number_(flags, "fence");
         if (fence === undefined) throw new Error("--fence is required");
-        const ok = await jobs.heartbeat(id, fence, now());
+        const ok = await jobs.hold(id, fence, now());
         if (!ok) {
           err(`refused: ${id} fence ${fence} is stale`);
           return 1;
         }
-        out(`beat ${id} fence ${fence}`);
+        out(`hold ${id} fence ${fence}`);
         return 0;
       }
       case "done":

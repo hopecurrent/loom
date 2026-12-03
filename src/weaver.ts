@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 /**
- * The session: N issues, a concurrency, a deadline, and one sentence at the end.
+ * The weaver: N issues, a concurrency, a deadline, and one sentence at the end.
  *
- * A session enqueues one job per issue and runs them through the runner, at
- * most `concurrency` at a time. The limit is one counter in one place: the
- * `Semaphore` below. When the work is over, or the deadline has passed, the
- * session closes exactly once and writes its sentence.
+ * A weaver enqueues one job per issue and monitors them. Workers execute
+ * independently via claim/hold/done/fail; the weaver watches job states,
+ * lands green branches, and writes the sentence when the work is done or
+ * the deadline passes.
  *
- * The sentence is generated from state (the session record, the jobs in the
+ * The sentence is generated from state (the weaver record, the jobs in the
  * store, the rows in the ledger) by `sentence()`. No model composes it, and the
- * session decides nothing: a run that came back clean but was not landed is
+ * weaver decides nothing: a run that came back clean but was not landed is
  * "needs a decision", not "landed".
  *
- * The session lives in `var/session.db`, a file of its own, like the lander's.
+ * The weaver lives in `var/weaver.db`, a file of its own, like the lander's.
  * Nothing here reads a clock: every function that needs the time is handed
  * `now`; only the command line passes `Date.now`.
  */
@@ -21,31 +21,29 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, globSync, mkdirSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { DEFAULT_TTL_MS } from "./core/index.ts";
-import type { Job, Lease } from "./core/index.ts";
+import type { Job } from "./core/index.ts";
 import { candidateFor } from "./forge.ts";
 import type { Forge, LandOutcome } from "./forge.ts";
 import { checkIssueFile } from "./issue.ts";
 import type { LandResult } from "./land.ts";
 import { DEFAULT_DB as LEDGER_DB, Ledger } from "./ledger.ts";
-import { describeFix, healLand, healRun, resolveRepo, runJob, timeoutFromEnvironment } from "./runner.ts";
-import type { RunOptions, RunOutcome } from "./runner.ts";
+import { describeFix, healLand, resolveRepo } from "./runner.ts";
 import { DEFAULT_DB as STORE_DB, Store } from "./store.ts";
 
-/** Where the session record lives, relative to the directory loom runs in. */
-export const DEFAULT_SESSION_DB = "var/session.db";
+/** Where the weaver record lives, relative to the directory loom runs in. */
+export const DEFAULT_WEAVER_DB = "var/weaver.db";
 
-/** Where a closed session's sentence is appended, one file per session. */
-export const DEFAULT_SESSIONS_DIR = "var/sessions";
+/** Where a closed weaver's sentence is appended, one file per weaver. */
+export const DEFAULT_WEAVERS_DIR = "var/weavers";
 
 /** Where a task file is looked for when an issue is named by its id. */
 export const ISSUES_DIR = "plan/issues";
 
 /** A refusal a person can act on. The command exits non-zero. */
-export class SessionError extends Error {
+export class WeaverError extends Error {
   constructor(message: string) {
     super(message);
-    this.name = "SessionError";
+    this.name = "WeaverError";
   }
 }
 
@@ -66,7 +64,7 @@ export class Semaphore {
 
   constructor(limit: number) {
     if (!Number.isSafeInteger(limit) || limit < 1) {
-      throw new SessionError(`concurrency must be a whole number at least 1, got ${limit}`);
+      throw new WeaverError(`concurrency must be a whole number at least 1, got ${limit}`);
     }
     this.limit = limit;
   }
@@ -95,7 +93,7 @@ export class Semaphore {
   }
 
   release(): void {
-    if (this.held === 0) throw new SessionError("released a slot that was not held");
+    if (this.held === 0) throw new WeaverError("released a slot that was not held");
     this.held -= 1;
     this.waiting.shift()?.();
   }
@@ -125,12 +123,12 @@ export function eta(remaining: number, concurrency: number, meanRunMs: number | 
 export function parseDuration(text: string): number {
   const match = /^(\d+)(ms|s|m|h|d)$/.exec(text.trim());
   if (match?.[1] === undefined || match[2] === undefined) {
-    throw new SessionError(`a duration is a whole number and a unit (ms, s, m, h, d), got "${text}"`);
+    throw new WeaverError(`a duration is a whole number and a unit (ms, s, m, h, d), got "${text}"`);
   }
   const unit = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 }[match[2]] ?? 1;
   const ms = Number(match[1]) * unit;
   if (!Number.isSafeInteger(ms) || ms < 1) {
-    throw new SessionError(`a duration must be at least 1 ms and in range, got "${text}"`);
+    throw new WeaverError(`a duration must be at least 1 ms and in range, got "${text}"`);
   }
   return ms;
 }
@@ -157,7 +155,7 @@ export function formatUsd(microUsd: number): string {
 
 export type Outcome = "landed" | "failed" | "decision";
 
-/** What the session recorded about one issue. */
+/** What the weaver recorded about one issue. */
 export interface IssueRecord {
   issue: string;
   jobId: string;
@@ -168,7 +166,7 @@ export interface IssueRecord {
   endedAt: number | null;
 }
 
-export interface SessionRecord {
+export interface WeaverRecord {
   id: string;
   state: "open" | "closed";
   repo: string;
@@ -223,13 +221,13 @@ export function classify(record: IssueRecord, job: Job | undefined, closing: boo
     case "leased":
     case "running":
       return closing
-        ? { issue, kind: "decision", detail: "still running when the session closed" }
+        ? { issue, kind: "decision", detail: "still running when the weaver closed" }
         : { issue, kind: "pending", detail: "running" };
   }
 }
 
 export interface SentenceInput {
-  session: Pick<SessionRecord, "id" | "concurrency" | "startedAt" | "deadlineAt">;
+  weaver: Pick<WeaverRecord, "id" | "concurrency" | "startedAt" | "deadlineAt">;
   verdicts: readonly Verdict[];
   microUsd: number;
   /** The close time when closed, else the time of reading. */
@@ -244,7 +242,7 @@ export interface SentenceInput {
  * gives the same bytes.
  */
 export function sentence(input: SentenceInput): string {
-  const { session, verdicts, at, closed } = input;
+  const { weaver, verdicts, at, closed } = input;
   const group = (kind: Verdict["kind"]): Verdict[] => verdicts.filter((v) => v.kind === kind);
   const list = (items: Verdict[], withReason: boolean): string =>
     items
@@ -266,22 +264,22 @@ export function sentence(input: SentenceInput): string {
 
   const count = `${verdicts.length} issue${verdicts.length === 1 ? "" : "s"}`;
   const cost = `Cost ${formatUsd(input.microUsd)}.`;
-  const elapsed = formatDuration(at - session.startedAt);
+  const elapsed = formatDuration(at - weaver.startedAt);
   if (closed) {
-    return `Session ${session.id} closed after ${elapsed}: ${count}, ${parts.join("; ")}. ${cost}`;
+    return `Weaver ${weaver.id} closed after ${elapsed}: ${count}, ${parts.join("; ")}. ${cost}`;
   }
 
-  const left = eta(pending.length, session.concurrency, input.meanRunMs);
+  const left = eta(pending.length, weaver.concurrency, input.meanRunMs);
   let when = "ETA unknown";
   if (left !== null) {
     when = `ETA ${formatDuration(left)}`;
-    if (session.deadlineAt !== null && at + left >= session.deadlineAt) when += ", past the deadline";
+    if (weaver.deadlineAt !== null && at + left >= weaver.deadlineAt) when += ", past the deadline";
   }
   const deadline =
-    session.deadlineAt === null
+    weaver.deadlineAt === null
       ? ""
-      : `, deadline in ${formatDuration(Math.max(0, session.deadlineAt - at))}`;
-  return `Session ${session.id} is open after ${elapsed}: ${count}, ${parts.join("; ")}. ${when}${deadline}. ${cost}`;
+      : `, deadline in ${formatDuration(Math.max(0, weaver.deadlineAt - at))}`;
+  return `Weaver ${weaver.id} is open after ${elapsed}: ${count}, ${parts.join("; ")}. ${when}${deadline}. ${cost}`;
 }
 
 /* ------------------------------------------------------------------ *
@@ -292,8 +290,8 @@ const SCHEMA = `
 PRAGMA journal_mode = WAL;
 PRAGMA busy_timeout = 5000;
 
--- One row per session. 'closed' is written once, by the UPDATE that finds it open.
-CREATE TABLE IF NOT EXISTS sessions (
+-- One row per weaver. 'closed' is written once, by the UPDATE that finds it open.
+CREATE TABLE IF NOT EXISTS weavers (
   id           TEXT    PRIMARY KEY,
   state        TEXT    NOT NULL CHECK (state IN ('open', 'closed')),
   repo         TEXT    NOT NULL,
@@ -306,9 +304,9 @@ CREATE TABLE IF NOT EXISTS sessions (
   notify_error TEXT
 );
 
--- One row per issue in a session. The outcome is what the session saw happen.
-CREATE TABLE IF NOT EXISTS session_issues (
-  session_id TEXT    NOT NULL REFERENCES sessions (id),
+-- One row per issue in a weaver. The outcome is what the weaver saw happen.
+CREATE TABLE IF NOT EXISTS weaver_issues (
+  weaver_id TEXT    NOT NULL REFERENCES weavers (id),
   issue      TEXT    NOT NULL,
   job_id     TEXT    NOT NULL,
   path       TEXT    NOT NULL,
@@ -316,7 +314,7 @@ CREATE TABLE IF NOT EXISTS session_issues (
   detail     TEXT,
   started_at INTEGER,
   ended_at   INTEGER,
-  PRIMARY KEY (session_id, issue)
+  PRIMARY KEY (weaver_id, issue)
 );
 `;
 
@@ -332,52 +330,52 @@ function nullableStr(value: unknown): string | null {
   return typeof value === "string" ? value : null;
 }
 
-/** The session record, open. One writer per process. */
-export class SessionDb {
+/** The weaver record, open. One writer per process. */
+export class WeaverDb {
   private readonly db: DatabaseSync;
 
   private constructor(db: DatabaseSync) {
     this.db = db;
   }
 
-  static open(path: string = DEFAULT_SESSION_DB): SessionDb {
+  static open(path: string = DEFAULT_WEAVER_DB): WeaverDb {
     mkdirSync(dirname(path), { recursive: true });
     const db = new DatabaseSync(path);
     db.exec(SCHEMA);
-    return new SessionDb(db);
+    return new WeaverDb(db);
   }
 
   close(): void {
     this.db.close();
   }
 
-  /** Write a session and its issues together, or refuse if the id is taken. */
+  /** Write a weaver and its issues together, or refuse if the id is taken. */
   create(
-    session: Omit<SessionRecord, "state" | "closedAt" | "sentence" | "notifyError">,
+    rec: Omit<WeaverRecord, "state" | "closedAt" | "sentence" | "notifyError">,
     issues: readonly Pick<IssueRecord, "issue" | "jobId" | "path">[],
   ): void {
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      if (this.get(session.id) !== undefined) {
-        throw new SessionError(`session ${session.id} already exists`);
+      if (this.get(rec.id) !== undefined) {
+        throw new WeaverError(`weaver ${rec.id} already exists`);
       }
       this.db
         .prepare(
-          `INSERT INTO sessions (id, state, repo, base, concurrency, started_at, deadline_at)
+          `INSERT INTO weavers (id, state, repo, base, concurrency, started_at, deadline_at)
            VALUES (?, 'open', ?, ?, ?, ?, ?)`,
         )
         .run(
-          session.id,
-          session.repo,
-          session.base,
-          session.concurrency,
-          session.startedAt,
-          session.deadlineAt,
+          rec.id,
+          rec.repo,
+          rec.base,
+          rec.concurrency,
+          rec.startedAt,
+          rec.deadlineAt,
         );
       const insert = this.db.prepare(
-        "INSERT INTO session_issues (session_id, issue, job_id, path) VALUES (?, ?, ?, ?)",
+        "INSERT INTO weaver_issues (weaver_id, issue, job_id, path) VALUES (?, ?, ?, ?)",
       );
-      for (const issue of issues) insert.run(session.id, issue.issue, issue.jobId, issue.path);
+      for (const issue of issues) insert.run(rec.id, issue.issue, issue.jobId, issue.path);
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -385,12 +383,12 @@ export class SessionDb {
     }
   }
 
-  /** Take back a session whose jobs could not be enqueued. Only an open one, only unstarted. */
+  /** Take back a weaver whose jobs could not be enqueued. Only an open one, only unstarted. */
   discard(id: string): void {
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      this.db.prepare("DELETE FROM session_issues WHERE session_id = ?").run(id);
-      this.db.prepare("DELETE FROM sessions WHERE id = ? AND state = 'open'").run(id);
+      this.db.prepare("DELETE FROM weaver_issues WHERE weaver_id = ?").run(id);
+      this.db.prepare("DELETE FROM weavers WHERE id = ? AND state = 'open'").run(id);
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -398,8 +396,8 @@ export class SessionDb {
     }
   }
 
-  get(id: string): SessionRecord | undefined {
-    const row = this.db.prepare("SELECT * FROM sessions WHERE id = ?").get(id);
+  get(id: string): WeaverRecord | undefined {
+    const row = this.db.prepare("SELECT * FROM weavers WHERE id = ?").get(id);
     if (row === undefined) return undefined;
     return {
       id: String(row.id),
@@ -417,7 +415,7 @@ export class SessionDb {
 
   issues(id: string): IssueRecord[] {
     return this.db
-      .prepare("SELECT * FROM session_issues WHERE session_id = ? ORDER BY rowid ASC")
+      .prepare("SELECT * FROM weaver_issues WHERE weaver_id = ? ORDER BY rowid ASC")
       .all(id)
       .map((row) => ({
         issue: String(row.issue),
@@ -432,7 +430,7 @@ export class SessionDb {
 
   markStarted(id: string, issue: string, at: number): void {
     this.db
-      .prepare("UPDATE session_issues SET started_at = ? WHERE session_id = ? AND issue = ?")
+      .prepare("UPDATE weaver_issues SET started_at = ? WHERE weaver_id = ? AND issue = ?")
       .run(at, id, issue);
   }
 
@@ -447,29 +445,29 @@ export class SessionDb {
   ): void {
     this.db
       .prepare(
-        `UPDATE session_issues
+        `UPDATE weaver_issues
             SET outcome = ?, detail = ?, started_at = ?, ended_at = ?
-          WHERE session_id = ? AND issue = ? AND outcome IS NULL`,
+          WHERE weaver_id = ? AND issue = ? AND outcome IS NULL`,
       )
       .run(outcome, detail, startedAt, endedAt, id, issue);
   }
 
   /**
-   * Close the session. True for the one caller whose update found it open; every
+   * Close the weaver. True for the one caller whose update found it open; every
    * other caller gets false and must do nothing more. This is the whole of
-   * "a session closes exactly once".
+   * "a weaver closes exactly once".
    */
   closeOnce(id: string, at: number, text: string): boolean {
     const changed = this.db
       .prepare(
-        "UPDATE sessions SET state = 'closed', closed_at = ?, sentence = ? WHERE id = ? AND state = 'open'",
+        "UPDATE weavers SET state = 'closed', closed_at = ?, sentence = ? WHERE id = ? AND state = 'open'",
       )
       .run(at, text, id);
     return Number(changed.changes) === 1;
   }
 
   setNotifyError(id: string, message: string): void {
-    this.db.prepare("UPDATE sessions SET notify_error = ? WHERE id = ?").run(message, id);
+    this.db.prepare("UPDATE weavers SET notify_error = ? WHERE id = ?").run(message, id);
   }
 }
 
@@ -477,22 +475,22 @@ export class SessionDb {
  * Reading the state into a sentence.
  * ------------------------------------------------------------------ */
 
-/** What a session needs from the store. `Store` supplies it. */
-export interface SessionJobs {
+/** What a weaver needs from the store. `Store` supplies it. */
+export interface WeaverJobs {
   job(id: string): Promise<Job | undefined>;
 }
 
-/** The sentence for a session as it stands, from the record, the store and the ledger. */
+/** The sentence for a weaver as it stands, from the record, the store and the ledger. */
 export async function readSentence(
-  db: SessionDb,
-  jobs: SessionJobs,
+  db: WeaverDb,
+  jobs: WeaverJobs,
   ledger: Ledger,
   id: string,
   at: number,
   closing: boolean,
 ): Promise<{ text: string; verdicts: Verdict[] }> {
-  const session = db.get(id);
-  if (session === undefined) throw new SessionError(`no session "${id}"`);
+  const weaver = db.get(id);
+  if (weaver === undefined) throw new WeaverError(`no weaver "${id}"`);
   const issues = db.issues(id);
 
   const verdicts: Verdict[] = [];
@@ -511,12 +509,12 @@ export async function readSentence(
     .filter((run) => run.sessionId === id)
     .reduce((sum, run) => sum + run.microUsd, 0);
 
-  const closed = session.state === "closed";
+  const closed = weaver.state === "closed";
   const text = sentence({
-    session,
+    weaver,
     verdicts,
     microUsd,
-    at: closed ? (session.closedAt ?? at) : at,
+    at: closed ? (weaver.closedAt ?? at) : at,
     closed: closing || closed,
     meanRunMs,
   });
@@ -527,17 +525,19 @@ export async function readSentence(
  * Starting, running, closing.
  * ------------------------------------------------------------------ */
 
-export interface SessionDeps {
+export interface WeaverDeps {
   cwd?: string;
   env?: NodeJS.ProcessEnv;
   now?: () => number;
   out?: (line: string) => void;
   err?: (line: string) => void;
-  /** Replaces the runner, for a test. */
-  run?: (job: Job, lease: Lease, options: RunOptions) => Promise<RunOutcome>;
+  /** How long to wait between polls of the store. A test passes a no-op. */
+  sleep?: (ms: number) => Promise<void>;
+  /** The poll interval in ms; the deployment uses the default. */
+  pollMs?: number;
   /**
    * Takes a branch that ran clean to `main`. Called one at a time. Without one,
-   * a clean run is recorded as needing a decision: the session does not land by
+   * a clean run is recorded as needing a decision: the weaver does not land by
    * itself.
    */
   forge?: Forge;
@@ -555,9 +555,9 @@ export interface StartOptions {
   /** Issue ids or task file paths, in the order given. */
   issues: readonly string[];
   concurrency: number;
-  /** How long the session may start work, in ms from its start. */
+  /** How long the weaver may start work, in ms from its start. */
   deadlineMs?: number;
-  /** The repository the jobs run in: a path, or a name `loom run` resolves. */
+  /** The repository the jobs run in: a path, or a name the runner resolves. */
   repo?: string;
   base?: string;
   id?: string;
@@ -582,7 +582,7 @@ export function resolveIssues(
 ): { resolved: Resolved[]; problems: string[] } {
   const resolved: Resolved[] = [];
   const problems: string[] = [];
-  if (names.length === 0) problems.push("a session needs at least one issue");
+  if (names.length === 0) problems.push("a weaver needs at least one issue");
 
   for (const name of names) {
     let path: string | undefined;
@@ -638,18 +638,10 @@ function isFile(path: string): boolean {
   }
 }
 
-/** A session id from the time it starts: `s20261129-101500`. */
-export function sessionIdAt(at: number): string {
+/** A weaver id from the time it starts: `s20261129-101500`. */
+export function weaverIdAt(at: number): string {
   const stamp = new Date(at).toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "").replace("T", "-");
   return `s${stamp}`;
-}
-
-function failureReason(result: RunOutcome): string {
-  if (result.error !== null) return result.error;
-  if (result.timedOut) return `timed out after ${formatDuration(result.elapsedMs)}`;
-  if (result.signal !== null) return `killed by ${result.signal}`;
-  if (result.exitCode !== null && result.exitCode !== 0) return `exit ${result.exitCode}`;
-  return "the run failed";
 }
 
 function shellQuote(value: string): string {
@@ -657,7 +649,7 @@ function shellQuote(value: string): string {
 }
 
 export interface Closed {
-  /** False when the session was already closed and this call did nothing. */
+  /** False when the weaver was already closed and this call did nothing. */
   closed: boolean;
   sentence: string;
   /** True when every issue landed. */
@@ -665,15 +657,15 @@ export interface Closed {
 }
 
 /**
- * Close a session: write the sentence once, append it to
- * `var/sessions/<id>.md`, and hand it to `NOTIFY_CMD` if one is set. A second
- * call finds the session closed and does none of it.
+ * Close a weaver: write the sentence once, append it to
+ * `var/weavers/<id>.md`, and hand it to `NOTIFY_CMD` if one is set. A second
+ * call finds the weaver closed and does none of it.
  */
-export async function closeSession(
+export async function closeWeaver(
   id: string,
   deps: {
-    db: SessionDb;
-    jobs: SessionJobs;
+    db: WeaverDb;
+    jobs: WeaverJobs;
     ledger: Ledger;
     cwd: string;
     env: NodeJS.ProcessEnv;
@@ -688,7 +680,7 @@ export async function closeSession(
     return { closed: false, sentence: db.get(id)?.sentence ?? text, clean };
   }
 
-  const dir = resolve(deps.cwd, DEFAULT_SESSIONS_DIR);
+  const dir = resolve(deps.cwd, DEFAULT_WEAVERS_DIR);
   mkdirSync(dir, { recursive: true });
   appendFileSync(join(dir, `${id}.md`), `${text}\n`, "utf8");
 
@@ -707,7 +699,7 @@ export async function closeSession(
       const why = ran.error?.message ?? `exit ${ran.status ?? "none"}: ${ran.stderr.trim()}`;
       const message = oneLine(`NOTIFY_CMD failed: ${why}`);
       db.setNotifyError(id, message);
-      deps.err?.(`loom session: ${message}`);
+      deps.err?.(`loom weaver: ${message}`);
     }
   }
   return { closed: true, sentence: text, clean };
@@ -715,18 +707,17 @@ export async function closeSession(
 
 /**
  * Validate, enqueue, run, close. Nothing is written until every issue has
- * been found and has passed the issue gate: a session with a missing issue
+ * been found and has passed the issue gate: a weaver with a missing issue
  * refuses to start.
  */
-export async function startSession(options: StartOptions, deps: SessionDeps = {}): Promise<Closed> {
+export async function startWeaver(options: StartOptions, deps: WeaverDeps = {}): Promise<Closed> {
   const cwd = deps.cwd ?? process.cwd();
   const env = deps.env ?? process.env;
   const now = deps.now ?? Date.now;
   const out = deps.out ?? (() => undefined);
   const err = deps.err ?? (() => undefined);
-  const run = deps.run ?? runJob;
 
-  const semaphore = new Semaphore(options.concurrency);
+
   const { resolved, problems } = resolveIssues(options.issues, cwd);
   const repo = options.repo ?? cwd;
   try {
@@ -735,20 +726,19 @@ export async function startSession(options: StartOptions, deps: SessionDeps = {}
     problems.push((error as Error).message);
   }
   const startedAt = now();
-  const id = options.id ?? sessionIdAt(startedAt);
+  const id = options.id ?? weaverIdAt(startedAt);
   if (!SAFE_ID.test(id) || id.includes("..")) {
-    problems.push(`session id "${id}" is not usable: letters, digits, dot, dash and underscore only`);
+    problems.push(`weaver id "${id}" is not usable: letters, digits, dot, dash and underscore only`);
   }
   if (problems.length > 0) {
-    throw new SessionError(`refusing to start:\n${problems.map((p) => `  ${p}`).join("\n")}`);
+    throw new WeaverError(`refusing to start:\n${problems.map((p) => `  ${p}`).join("\n")}`);
   }
 
   const base = options.base ?? "main";
   const deadlineAt = options.deadlineMs === undefined ? null : startedAt + options.deadlineMs;
   const issues = resolved.map((r) => ({ ...r, jobId: `${id}-${r.issue}` }));
-  const byJob = new Map(issues.map((r) => [r.jobId, r]));
 
-  const db = SessionDb.open(join(cwd, DEFAULT_SESSION_DB));
+  const db = WeaverDb.open(join(cwd, DEFAULT_WEAVER_DB));
   const store = Store.open(join(cwd, STORE_DB));
   const ledger = Ledger.open(join(cwd, LEDGER_DB));
   try {
@@ -761,7 +751,7 @@ export async function startSession(options: StartOptions, deps: SessionDeps = {}
         for (const r of issues) {
           await tx.enqueue({
             id: r.jobId,
-            source: `session:${id}`,
+            source: `weaver:${id}`,
             repo,
             base,
             task: r.path,
@@ -775,143 +765,96 @@ export async function startSession(options: StartOptions, deps: SessionDeps = {}
       throw error;
     }
     out(
-      `session ${id}: ${issues.length} issue${issues.length === 1 ? "" : "s"}, ` +
+      `weaver ${id}: ${issues.length} issue${issues.length === 1 ? "" : "s"}, ` +
         `concurrency ${options.concurrency}` +
         (deadlineAt === null ? "" : `, deadline ${new Date(deadlineAt).toISOString()}`),
     );
 
-    const worker = `session-${id}`;
-    const ttlMs = DEFAULT_TTL_MS;
-    const configuredTimeout = timeoutFromEnvironment(env);
-    const inflight = new Set<Promise<void>>();
-    let landChain: Promise<unknown> = Promise.resolve();
-    let dispatched = 0;
     const pastDeadline = (): boolean => deadlineAt !== null && now() >= deadlineAt;
+    const POLL_MS = deps.pollMs ?? 5000;
+    const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 
-    const execute = async (job: Job, lease: Lease): Promise<void> => {
-      const mine = byJob.get(job.id);
-      const startedRun = now();
-      if (mine !== undefined) db.markStarted(id, mine.issue, startedRun);
+    // Workers execute independently via claim/hold/done/fail.
+    // The weaver monitors job states, lands green branches, and writes the sentence.
+    const landed = new Set<string>();
+    const settled = new Set<string>();
+    const issueStarted = new Map<string, number>();
 
-      // A run may not outlive the deadline.
-      let timeoutMs = configuredTimeout === 0 ? Number.POSITIVE_INFINITY : configuredTimeout;
-      if (deadlineAt !== null) timeoutMs = Math.min(timeoutMs, Math.max(1, deadlineAt - startedRun));
-      let result: RunOutcome;
-      try {
-        result = await run(job, lease, {
-          cwd,
-          env,
-          timeoutMs: Number.isFinite(timeoutMs) ? timeoutMs : 0,
-          ttlMs,
-          project: options.project,
-          sessionId: mine === undefined ? null : id,
-          now,
-          jobs: store,
-          ledger,
-        });
-      } catch (error) {
-        const message = oneLine(error instanceof Error ? error.message : String(error));
-        // Give custody back as a failure rather than leave a lease to expire.
-        await store.finish(job.id, lease.fence, "failed", now()).catch(() => false);
-        if (mine !== undefined) db.settle(id, mine.issue, "failed", message, startedRun, now());
-        out(`run ${job.id} failed: ${message}`);
-        return;
-      }
-      out(`run ${job.id} ${result.outcome} exit=${result.exitCode ?? "-"} ms=${result.elapsedMs}`);
-      const heals = { cwd, env, jobs: store, now };
-      const healed = (fix: Awaited<ReturnType<typeof healRun>>): void => {
-        if (fix !== undefined) out(describeFix(job, fix));
-      };
-      const healFailed = (error: unknown): void => {
-        err(`loom session: fix: ${error instanceof Error ? error.message : String(error)}`);
-      };
-      // A failed run heals here, so a batch does not wait for a person; a
-      // stale fence or a success enqueues nothing (see `healRun`).
-      await healRun(result, job, heals).then(healed, healFailed);
-      if (mine === undefined) return;
+    while (settled.size < issues.length && !pastDeadline()) {
+      for (const issue of issues) {
+        if (settled.has(issue.issue)) continue;
+        const job = await store.job(issue.jobId);
+        if (job === undefined) continue;
 
-      let outcome: Outcome;
-      let detail: string;
-      if (result.outcome === "failed") {
-        outcome = "failed";
-        detail = failureReason(result);
-      } else if (result.finished === false) {
-        outcome = "failed";
-        detail = "the result was refused: the fence was stale";
-      } else if (result.ledgerError !== null) {
-        outcome = "decision";
-        detail = `ran clean but its ledger row was refused: ${result.ledgerError}`;
-      } else if (deps.forge === undefined) {
-        outcome = "decision";
-        detail = `ran clean on ${result.branch}; not landed`;
-      } else {
-        const forge = deps.forge;
-        const candidate = candidateFor(job, cwd);
-        // One lander at a time: each land waits for the one before it.
-        const landed = landChain.then(async () => {
-          await forge.submit(candidate);
-          return forge.land(candidate);
-        });
-        landChain = landed.catch(() => undefined);
-        try {
-          const verdict = await landed;
-          const refused: LandResult | undefined =
-            verdict.result ??
-            (verdict.reason === undefined
-              ? undefined
-              : {
-                  landed: false,
-                  branch: result.branch,
-                  reason: verdict.reason as Extract<LandResult, { landed: false }>["reason"],
-                  detail: verdict.reason,
-                });
-          if (!verdict.landed && refused !== undefined) {
-            await healLand(refused, job, result.worktree, heals).then(healed, healFailed);
+        const markStarted = (): void => {
+          if (!issueStarted.has(issue.issue)) {
+            const at = now();
+            db.markStarted(id, issue.issue, at);
+            issueStarted.set(issue.issue, at);
           }
-          outcome = verdict.landed ? "landed" : "decision";
-          detail = verdict.landed ? "" : landDetail(verdict);
-        } catch (error) {
-          outcome = "decision";
-          detail = `not landed: ${error instanceof Error ? error.message : String(error)}`;
+        };
+
+        if (job.state === "succeeded" && !landed.has(issue.issue)) {
+          markStarted();
+          if (deps.forge !== undefined) {
+            const candidate = candidateFor(job, cwd);
+            try {
+              await deps.forge.submit(candidate);
+              const verdict = await deps.forge.land(candidate);
+              if (verdict.landed) {
+                landed.add(issue.issue);
+                settled.add(issue.issue);
+                db.settle(id, issue.issue, "landed", "", now(), now());
+                out(`landed ${issue.issue}`);
+              } else {
+                settled.add(issue.issue);
+                const detail = landDetail(verdict);
+                db.settle(id, issue.issue, "decision", oneLine(detail), now(), now());
+                out(`decision ${issue.issue}: ${detail}`);
+                // Attempt fix loop for a refused land.
+                const refused: LandResult = {
+                  landed: false,
+                  branch: `job/${job.id}`,
+                  reason: verdict.reason as Extract<LandResult, { landed: false }>["reason"] ?? "checks-failed",
+                  detail: detail,
+                };
+                try {
+                  const fix = await healLand(refused, job, resolveRepo(repo, cwd), { cwd, env, jobs: store, now });
+                  if (fix !== undefined) out(describeFix(job, fix));
+                } catch (error) {
+                  err(`loom weaver: fix: ${error instanceof Error ? error.message : String(error)}`);
+                }
+              }
+            } catch (error) {
+              settled.add(issue.issue);
+              const detail = `not landed: ${error instanceof Error ? error.message : String(error)}`;
+              db.settle(id, issue.issue, "decision", oneLine(detail), now(), now());
+              out(`decision ${issue.issue}: ${detail}`);
+            }
+          } else {
+            settled.add(issue.issue);
+            db.settle(id, issue.issue, "decision", "ran clean; not landed (no forge)", now(), now());
+          }
+        } else if (job.state === "failed" && !settled.has(issue.issue)) {
+          markStarted();
+          settled.add(issue.issue);
+          const detail = `state: ${job.state}`;
+          db.settle(id, issue.issue, "failed", detail, now(), now());
+          out(`failed ${issue.issue}`);
+        } else if ((job.state === "lost" || job.state === "cancelled") && !settled.has(issue.issue)) {
+          markStarted();
+          settled.add(issue.issue);
+          db.settle(id, issue.issue, "decision", `state: ${job.state}`, now(), now());
+          out(`decision ${issue.issue}: ${job.state}`);
         }
       }
-      db.settle(id, mine.issue, outcome, oneLine(detail), result.startedAt, result.endedAt);
-    };
-
-    while (dispatched < issues.length && !pastDeadline()) {
-      await semaphore.acquire();
-      if (pastDeadline()) {
-        semaphore.release();
-        break;
+      if (settled.size < issues.length && !pastDeadline()) {
+        await sleep(POLL_MS);
       }
-      // The per-repo cap is the session's own: it must not hide a slot it granted.
-      const lease = await store.claim(worker, ttlMs, now(), { maxPerRepo: options.concurrency });
-      if (lease === null) {
-        semaphore.release();
-        if (inflight.size === 0) break;
-        await Promise.race(inflight);
-        continue;
-      }
-      const job = await store.job(lease.jobId);
-      if (job === undefined) {
-        semaphore.release();
-        err(`loom session: claimed ${lease.jobId} but the store has no such job`);
-        continue;
-      }
-      if (byJob.has(job.id)) dispatched += 1;
-      const running: Promise<void> = execute(job, lease)
-        .catch((error: unknown) => {
-          err(`loom session: ${error instanceof Error ? error.message : String(error)}`);
-        })
-        .finally(() => {
-          inflight.delete(running);
-          semaphore.release();
-        });
-      inflight.add(running);
     }
-    await Promise.all(inflight);
 
-    const closed = await closeSession(id, { db, jobs: store, ledger, cwd, env, now: now(), err });
+    // Any issue not settled by now is still pending; leave it for a later close.
+    const closed = await closeWeaver(id, { db, jobs: store, ledger, cwd, env, now: now(), err });
     return closed;
   } finally {
     ledger.close();
@@ -920,19 +863,19 @@ export async function startSession(options: StartOptions, deps: SessionDeps = {}
   }
 }
 
-/** The sentence for `session show`: frozen once closed, from state while open. */
-export async function showSession(id: string, deps: SessionDeps = {}): Promise<string> {
+/** The sentence for `weaver show`: frozen once closed, from state while open. */
+export async function showWeaver(id: string, deps: WeaverDeps = {}): Promise<string> {
   const cwd = deps.cwd ?? process.cwd();
   const now = deps.now ?? Date.now;
-  // Reading must not create a record: no file means no such session.
-  if (!existsSync(join(cwd, DEFAULT_SESSION_DB))) throw new SessionError(`no session "${id}"`);
-  const db = SessionDb.open(join(cwd, DEFAULT_SESSION_DB));
+  // Reading must not create a record: no file means no such weaver.
+  if (!existsSync(join(cwd, DEFAULT_WEAVER_DB))) throw new WeaverError(`no weaver "${id}"`);
+  const db = WeaverDb.open(join(cwd, DEFAULT_WEAVER_DB));
   const store = Store.open(join(cwd, STORE_DB));
   const ledger = Ledger.open(join(cwd, LEDGER_DB));
   try {
-    const session = db.get(id);
-    if (session === undefined) throw new SessionError(`no session "${id}"`);
-    if (session.state === "closed" && session.sentence !== null) return session.sentence;
+    const weaver = db.get(id);
+    if (weaver === undefined) throw new WeaverError(`no weaver "${id}"`);
+    if (weaver.state === "closed" && weaver.sentence !== null) return weaver.sentence;
     return (await readSentence(db, store, ledger, id, now(), false)).text;
   } finally {
     ledger.close();
@@ -945,8 +888,8 @@ export async function showSession(id: string, deps: SessionDeps = {}): Promise<s
  * The command line.
  * ------------------------------------------------------------------ */
 
-export const SESSION_USAGE = `usage: loom session start --issues=a,b,c [--concurrency=N] [--deadline=4h] [--repo=PATH] [--base=main] [--id=ID] [--project=NAME]
-       loom session show ID`;
+export const WEAVER_USAGE = `usage: loom weaver start --issues=a,b,c [--concurrency=N] [--deadline=4h] [--repo=PATH] [--base=main] [--id=ID] [--project=NAME]
+       loom weaver show ID`;
 
 const VALUE_FLAGS = new Set(["issues", "concurrency", "deadline", "repo", "base", "id", "project", "agent"]);
 
@@ -962,7 +905,7 @@ function parseFlags(argv: readonly string[]): { positional: string[]; flags: Map
     }
     const eq = arg.indexOf("=");
     const name = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
-    if (!VALUE_FLAGS.has(name)) throw new SessionError(`unknown flag --${name}`);
+    if (!VALUE_FLAGS.has(name)) throw new WeaverError(`unknown flag --${name}`);
     let value: string | undefined;
     if (eq !== -1) value = arg.slice(eq + 1);
     else {
@@ -970,15 +913,15 @@ function parseFlags(argv: readonly string[]): { positional: string[]; flags: Map
       i += 1;
     }
     if (value === undefined || value === "" || (eq === -1 && value.startsWith("--"))) {
-      throw new SessionError(`--${name} needs a value`);
+      throw new WeaverError(`--${name} needs a value`);
     }
     flags.set(name, value);
   }
   return { positional, flags };
 }
 
-/** `loom session start|show`. Exit 0 when every issue landed, 1 when not, 2 on a refusal. */
-export async function sessionCommand(argv: readonly string[], deps: SessionDeps = {}): Promise<number> {
+/** `loom weaver start|show`. Exit 0 when every issue landed, 1 when not, 2 on a refusal. */
+export async function weaverCommand(argv: readonly string[], deps: WeaverDeps = {}): Promise<number> {
   const out = deps.out ?? ((line: string) => console.log(line));
   const err = deps.err ?? ((line: string) => console.error(line));
   const [verb, ...rest] = argv;
@@ -986,11 +929,11 @@ export async function sessionCommand(argv: readonly string[], deps: SessionDeps 
     const { positional, flags } = parseFlags(rest);
     if (verb === "show") {
       const id = positional[0];
-      if (id === undefined || positional.length > 1) throw new SessionError(SESSION_USAGE);
-      out(await showSession(id, deps));
+      if (id === undefined || positional.length > 1) throw new WeaverError(WEAVER_USAGE);
+      out(await showWeaver(id, deps));
       return 0;
     }
-    if (verb !== "start" || positional.length > 0) throw new SessionError(SESSION_USAGE);
+    if (verb !== "start" || positional.length > 0) throw new WeaverError(WEAVER_USAGE);
 
     const issues = (flags.get("issues") ?? "")
       .split(",")
@@ -998,10 +941,10 @@ export async function sessionCommand(argv: readonly string[], deps: SessionDeps 
       .filter((name) => name !== "");
     const concurrencyText = flags.get("concurrency") ?? "1";
     if (!/^\d+$/.test(concurrencyText)) {
-      throw new SessionError(`--concurrency must be a whole number, got "${concurrencyText}"`);
+      throw new WeaverError(`--concurrency must be a whole number, got "${concurrencyText}"`);
     }
     const deadline = flags.get("deadline");
-    const result = await startSession(
+    const result = await startWeaver(
       {
         issues,
         concurrency: Number(concurrencyText),
@@ -1017,7 +960,7 @@ export async function sessionCommand(argv: readonly string[], deps: SessionDeps 
     out(result.sentence);
     return result.clean ? 0 : 1;
   } catch (error) {
-    err(`loom session: ${error instanceof Error ? error.message : String(error)}`);
+    err(`loom weaver: ${error instanceof Error ? error.message : String(error)}`);
     return 2;
   }
 }
