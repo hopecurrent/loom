@@ -9,6 +9,8 @@ brief: plan/issues/0009-session.md
 
 Epic: `plan/goal.md`. The unit the owner says out loud: N issues, a deadline, an ETA, one sentence at the end.
 
+Amended: 0003-2026-12-03-run-leaves-loom.md—`session` is `weaver`; it starts no run and does not enforce `--concurrency`
+
 ## Seam
 
 the owner's sentence: many tasks, one answer

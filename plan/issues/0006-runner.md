@@ -9,6 +9,8 @@ brief: plan/issues/0006-runner.md
 
 Epic: `plan/goal.md`. Run a job's agent command in a prepared worktree, capture the log, enforce a timeout, and write a ledger row, the local execution unit that a sandbox replaces later.
 
+Amended: 0003-2026-12-03-run-leaves-loom.md—`loom` has no `run` verb; `bin/loom-worker` claims a job and runs it with this module
+
 ## Seam
 
 a job and a machine: what one run is allowed to do

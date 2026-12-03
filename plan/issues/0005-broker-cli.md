@@ -9,6 +9,8 @@ brief: plan/issues/0005-broker-cli.md
 
 Epic: `plan/goal.md`. The broker is usable from a terminal: enqueue, claim, heartbeat, finish, reap, inspect.
 
+Amended: 0003-2026-12-03-run-leaves-loom.md—`beat` is `hold`; the rule is the same
+
 ## Seam
 
 the terminal: what a person can ask the broker
