@@ -10,7 +10,7 @@ happened, and lands only a merged tree that passed the repository's checks.
 |---|---|---|
 | core | `src/core` | states, fences, expiry, selection order. No IO and no clock: every rule takes `now`. |
 | store | `src/store.ts`, `src/schema.sql` | the `Jobs` need and its SQLite adapter: the one transaction that takes custody, the event log. One writer. |
-| command line | `bin/loom`, `src/cli.ts` | enqueue, claim, beat, done, fail, reap, leases, events. |
+| command line | `bin/loom`, `src/cli.ts` | enqueue, claim, hold, done, fail, reap, leases, events. |
 | runner | `src/runner.ts` | one job, one worktree, one log. The file holds the local adapter, a child process; the adapter returns what the agent reported, and the use case writes it in the run's one ledger row. |
 | forge | `src/forge.ts` | candidate to `main` on whatever hosts the gate: local git behind a port, a hosted forge later. |
 | ledger | `src/ledger.ts`, `src/cost.ts` | what a run cost. |
@@ -33,19 +33,21 @@ explains the shape and why. `plan/` says what to build next and in what order;
 ./checks                             # node --test, eslint and tsc --noEmit; the only check
 ./bin/loom enqueue --id=ID --repo=NAME --task=PATH
 ./bin/loom claim --worker=NAME
-./bin/loom beat  ID --fence=N
+./bin/loom hold  ID --fence=N
 ./bin/loom done  ID --fence=N
 ./bin/loom reap
-./bin/loom run
+./bin/loom-worker [--loop]         # a worker: claim one job and run it
 ./bin/loom land <branch>          # not on this repository while it grows
 ./bin/loom issue check FILE...
-./bin/loom session start --issues=a,b,c
+./bin/loom weaver start --issues=a,b,c
 ./bin/loom cost report
 ```
 
 `./bin/loom` runs from the checkout, because the PATH does not include it. The
-verbs are `enqueue`, `claim`, `beat`, `done`, `fail`, `reap`, `leases`, `events`,
-`run`, `land`, `issue check`, `session`, and `cost`. `pr`, `serve`, and the MCP
+verbs are `enqueue`, `claim`, `hold`, `done`, `fail`, `reap`, `leases`, `events`,
+`land`, `issue check`, `amendment check`, `weaver`, `worker check`, and `cost`.
+`loom` has no `run` verb: a worker is its own program, `bin/loom-worker`, which
+claims one job and runs it with the runner module. `pr`, `serve`, and the MCP
 door are work still to come, and none is a lane yet.
 
 The HTTP door and the MCP door are work still to come, and neither is a lane yet;
@@ -89,7 +91,7 @@ when it merges (`work-item-file-in-repo`).
   stale-work rejection by accepting the write; that turns a lost attempt into a
   silent overwrite.
 - **Expiry is inclusive.** At `until` the fleet may already have handed the job
-  on. A heartbeat exactly at `until` is too late.
+  on. A hold exactly at `until` is too late.
 - **Loom records; it does not judge.** It records that a job succeeded and
   what checks ran. It does not decide the checks or accept a decision.
   Loom runs the gate by running the target repository's own check command.

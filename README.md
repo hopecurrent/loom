@@ -21,7 +21,7 @@ should not learn the caller's vocabulary.
 |---|---|---|
 | core | `src/core` | states, fence, expiry, selection. No IO and no clock: every rule takes `now`. |
 | store | `src/store.ts` | the `Jobs` need and its SQLite adapter: the one transaction that takes custody. |
-| command line | `bin/loom`, `src/cli.ts` | enqueue, claim, beat, done, fail, reap, leases, events. |
+| command line | `bin/loom`, `src/cli.ts` | enqueue, claim, hold, done, fail, reap, leases, events. |
 | ledger | `src/ledger.ts`, `src/cost.ts` | what a run cost, from the first dollar. |
 | needs | `design/needs.md` | what the core needs, and what supplies each one. |
 | plan | `plan/` | the goal, the briefs, and the land protocol. `LANES.md` says what is open. |
@@ -88,7 +88,7 @@ landed: the gate will not invent one.
 ```sh
 ./bin/loom enqueue --id=j1 --repo=app --task=specs/feature.md
 ./bin/loom claim   --worker=w1
-./bin/loom beat    j1 --fence=1
+./bin/loom hold    j1 --fence=1
 ./bin/loom done    j1 --fence=1
 ./bin/loom reap              # take back every expired lease; run on a timer
 ./bin/loom leases            # who holds what right now
@@ -102,9 +102,9 @@ planned lanes, not present code: today the command line is the only door.
 
 The checkout runs on Node 24 with no build step; the command is `./bin/loom`.
 Run it from the checkout, because the PATH does not include it. Only the verbs
-listed here exist today; `loom run`, `loom land`, `loom pr`, `loom session`,
-`loom serve`, and `loom issue` belong to open lanes (`LANES.md`); none is a
-command yet.
+listed here exist today; `loom pr` and `loom serve` are work still to come, and
+neither is a command yet. `loom` has no `run` verb: a worker is its own program,
+`bin/loom-worker`, which claims one job and runs it.
 
 ## Where to start
 

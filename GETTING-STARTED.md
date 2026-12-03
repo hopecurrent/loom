@@ -14,7 +14,7 @@ The broker works today. Drive a job by hand:
 
     ./bin/loom enqueue --id=j1 --repo=app --task=README.md
     ./bin/loom claim --worker=w1      # prints the fence
-    ./bin/loom beat j1 --fence=1
+    ./bin/loom hold j1 --fence=1
     ./bin/loom done j1 --fence=1
     ./bin/loom leases                 # who holds what
     ./bin/loom events                 # the record

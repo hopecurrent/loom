@@ -83,7 +83,7 @@ that can push `main` from a worker.
 ## Runtime view
 
 1. `loom enqueue` writes a queued job.
-2. `loom run` claims the job, and the claim advances the fence.
+2. A worker, `bin/loom-worker`, claims the job, and the claim advances the fence.
 3. The runner creates a worktree, runs `AGENT_CMD`, and writes a log.
 4. A success leaves branch `job/<id>`. A failure becomes a fix task.
 5. `loom land` merges `main` into the branch and runs `.loom/checks` from `main`.
