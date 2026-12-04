@@ -138,6 +138,9 @@ export function parseDayCap(value: string | undefined): number | undefined {
 /**
  * Whether a day's spend has reached its cap. Inclusive: at the cap the fleet
  * may already be over it next minute, so a worker at the cap claims nothing.
+ * This is the same comparison `decide` makes before it enqueues
+ * (`src/core/decide.ts`, `mayStart`): a worker at the cap and the tick at the
+ * cap must stop at the same dollar, or one would start what the other refuses.
  */
 export function dayCapReached(spentMicroUsd: number, capMicroUsd: number): boolean {
   return spentMicroUsd >= capMicroUsd;
