@@ -15,23 +15,27 @@
  *     the `main` commit, the day's spend from the ledger, and the caps and
  *     allowed models from the environment;
  *  4. call `decide` with the view and `now`;
- *  5. print one line per action, and apply none.
+ *  5. print one line per action, and apply `open-thread` and `enqueue`, each in
+ *     its own transaction.
  *
  * The tick decides nothing of its own: every answer is `decide`'s
- * (`src/core/decide.ts`). It writes no store it decides from — its own lock is
- * the one file it writes — so the jobs, the threads and the ledger keep their
- * rows across a pass. The clock is an argument, as it is everywhere in the
- * core.
+ * (`src/core/decide.ts`). The only rows it writes are the ones those two
+ * actions name — the thread a first pass opens, and the job and the thread's
+ * move that a later pass queues together — so every other kind of action
+ * prints and changes nothing. The clock is an argument, as it is everywhere in
+ * the core.
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { FrontMatterApproved } from "./approved.ts";
 import type { ApprovedIssue } from "./approved.ts";
-import type { Action, ApprovedView, LandView, View } from "./core/index.ts";
+import type { Action, ApprovedView, LandView, Thread, View } from "./core/index.ts";
 import { decide } from "./core/index.ts";
+import { FIX_TASKS_DIR, MAX_FIX_ATTEMPTS, fixTaskText, taskPathFor } from "./fix.ts";
+import type { Failure } from "./fix.ts";
 import { DEFAULT_LAND_DB, LandDb } from "./land.ts";
 import type { LandRecord } from "./land.ts";
 import { DEFAULT_DB as LEDGER_DB, Ledger } from "./ledger.ts";
@@ -58,6 +62,22 @@ export const DEFAULT_THREADS_DB = "var/weaver.db";
  * in `finally`, well inside this.
  */
 export const DEFAULT_TICK_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * The agent name a job the tick queues carries when `LOOM_AGENT` names none.
+ * The name is a label the store records; the runner reads the harness from its
+ * own environment and never from this.
+ */
+export const DEFAULT_AGENT = "agent";
+
+/**
+ * What a thread the tick opens may spend, in micro-USD, and how many attempts
+ * it may have. An issue states neither and the deployment names neither, so a
+ * thread opened here takes the budget a decision gives one (`test/decide.test.ts`):
+ * five dollars, and the fix loop's two attempts.
+ */
+export const DEFAULT_THREAD_BUDGET_MICRO_USD = 5_000_000;
+export const DEFAULT_THREAD_BUDGET_ATTEMPTS = MAX_FIX_ATTEMPTS;
 
 /** A refusal a person can act on. The command exits 2. */
 export class TickError extends Error {
@@ -413,7 +433,18 @@ export async function tick(argv: readonly string[], deps: TickDeps = {}): Promis
           ...stores,
         });
         const actions = decide(view, now);
-        for (const action of actions) out(actionLine(action));
+        for (const action of actions) {
+          out(actionLine(action));
+          await applyAction(action, {
+            repo,
+            base,
+            now,
+            env,
+            cwd,
+            threads: stores.threads,
+            jobs: stores.jobs,
+          });
+        }
         return { ran: true, actions };
       } finally {
         lands?.close();
@@ -439,11 +470,157 @@ async function openThreads(path: string): Promise<ThreadDb> {
   return Open.open(path);
 }
 
-/** The three stores one view is read from. */
+/** The three stores one view is read from; a pass writes the threads and the jobs. */
 interface Stores {
   threads: ThreadDb;
   jobs: Store;
   ledger: Ledger;
+}
+
+/* ------------------------------------------------------------------ *
+ * The actions the tick applies.
+ * ------------------------------------------------------------------ */
+
+/** What applying one action needs: the target, and the stores it writes. */
+export interface ApplyContext {
+  /** The target's clone: where a first attempt's brief is read from. */
+  repo: string;
+  /** The branch a queued job stands on. */
+  base: string;
+  now: number;
+  env: NodeJS.ProcessEnv;
+  /** The directory loom runs in: a next attempt's task is written under it. */
+  cwd: string;
+  threads: ThreadDb;
+  jobs: Store;
+}
+
+/**
+ * Apply one action `decide` returned, in its own transaction. `open-thread` and
+ * `enqueue` are the two kinds the tick applies; every other kind prints and
+ * nothing else, which this answers by doing nothing.
+ *
+ * A write the store refuses — a thread that appeared between the view and the
+ * write, an attempt the thread's budget or a live job refuses — is not an
+ * error: the action was stale by the time it ran, and the next pass sees
+ * whatever the store holds.
+ */
+export async function applyAction(action: Action, context: ApplyContext): Promise<void> {
+  switch (action.kind) {
+    case "open-thread":
+      context.threads.create({
+        target: action.target,
+        issue: action.issue,
+        inputCommit: action.inputCommit,
+        model: action.model,
+        budgetMicroUsd: DEFAULT_THREAD_BUDGET_MICRO_USD,
+        budgetAttempts: DEFAULT_THREAD_BUDGET_ATTEMPTS,
+        createdAt: context.now,
+      });
+      return;
+    case "enqueue":
+      await enqueueAttempt(action, context);
+      return;
+    default:
+      return;
+  }
+}
+
+/**
+ * One attempt: the thread moves to `running` and the job is queued, and the two
+ * commit together or not at all. The job takes the thread's input commit, so
+ * the run reads the brief the owner approved (`JOB-input-commit`), and the
+ * action's model, which `decide` read from the thread (`JOB-model`).
+ */
+async function enqueueAttempt(
+  action: Extract<Action, { kind: "enqueue" }>,
+  context: ApplyContext,
+): Promise<void> {
+  const thread = context.threads.get(action.target, action.issue);
+  // A thread `decide` has just opened is `waiting`, and `start` moves only a
+  // `ready` one. The move is the same transition a person's `make-ready` makes;
+  // a thread in any other state is left to the transition's own refusal.
+  if (thread !== undefined && thread.state === "waiting") {
+    context.threads.makeReady(action.target, action.issue, context.now);
+  }
+  // A job already written under this id would be the same attempt: the store's
+  // `enqueue` is idempotent, and the thread names it at most once.
+  if ((await context.jobs.job(action.job)) !== undefined) return;
+  const started = context.threads.start(
+    action.target,
+    action.issue,
+    context.now,
+    action.job,
+    action.model,
+  );
+  if (!started.ok) return;
+  // `start` clears the thread's reason, and a next attempt's task is what the
+  // previous one ended with, so the task is read from the thread as it stood
+  // before the move.
+  const task = taskFor(action, thread ?? started.thread, context);
+  try {
+    await context.jobs.transaction(async (tx) => {
+      await tx.enqueue({
+        id: action.job,
+        source: `tick:${action.target}`,
+        repo: context.repo,
+        base: context.base,
+        task,
+        inputCommit: started.thread.inputCommit,
+        model: action.model,
+        agent: context.env.LOOM_AGENT?.trim() || DEFAULT_AGENT,
+        createdAt: context.now,
+      });
+    });
+  } catch (error) {
+    // The job did not commit, so the thread must not have moved either. The
+    // undo is the transition back to `ready`; the run never happened.
+    context.threads.fail(action.target, action.issue, context.now, "the job was not queued");
+    throw error;
+  }
+}
+
+/**
+ * The task an attempt reads: the issue's file in the repository for a first
+ * attempt, and `fixTaskText`'s own text for a next one, written under the
+ * directory the fix loop writes its tasks to.
+ */
+function taskFor(
+  action: Extract<Action, { kind: "enqueue" }>,
+  thread: Thread,
+  context: ApplyContext,
+): string {
+  const attempt = thread.attempts.length + 1;
+  if (attempt <= 1) {
+    // A path inside the repository, read from the commit the run names.
+    return `plan/issues/${action.issue}.md`;
+  }
+  const failure: Failure = {
+    issue: action.issue,
+    repo: action.target,
+    branch: `job/${action.issue}`,
+    head: thread.candidate?.head ?? "",
+    command: "the previous attempt",
+    // What the previous attempt ended with: the run's own line, or the gate's
+    // refusal the thread carries after a retry. The tick's reason is not the
+    // attempt's, and the task does not claim it is.
+    output: thread.reason ?? "",
+  };
+  const issueText = readIssue(context.repo, action.issue, thread.inputCommit, context.env);
+  const path = taskPathFor(context.cwd, action.job);
+  mkdirSync(resolve(context.cwd, FIX_TASKS_DIR), { recursive: true });
+  writeFileSync(path, fixTaskText(failure, issueText, attempt), "utf8");
+  return path;
+}
+
+/** The brief's text at `commit`, or nothing when it cannot be read there. */
+function readIssue(repo: string, issue: string, commit: string, env: NodeJS.ProcessEnv): string {
+  const ran = spawnSync("git", ["show", `${commit}:plan/issues/${issue}.md`], {
+    cwd: repo,
+    encoding: "utf8",
+    env,
+  });
+  return ran.status === 0 ? ran.stdout : "";
 }
 
 /** The lander's record, read only; the file is made when it is absent. */

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
-// 0065: one pass of the timer. A tick takes the tick lock, fetches the target,
-// builds the view, and prints what `decide` returns; it applies nothing, so the
-// stores keep their bytes. Every case below builds a real repository with a
-// real `main`, because the approved issues and their commit are read from git.
+// 0065 and 0077: one pass of the timer. A tick takes the tick lock, fetches the
+// target, builds the view, prints what `decide` returns, and applies
+// `open-thread` and `enqueue` — the two actions that move the stores — so the
+// cases here read the rows those two write. Every case below builds a real
+// repository with a real `main`, because the approved issues and their commit
+// are read from git.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -86,8 +88,10 @@ interface Fixture {
   /** The commit `main` holds. */
   main: string;
   lines: string[];
-  /** Run one pass and return its lines. */
-  run: (extra?: Parameters<typeof tick>[1]) => Promise<{ lines: string[]; code: number }>;
+  /** Run one pass and return its lines, and what it refused with. */
+  run: (
+    extra?: Parameters<typeof tick>[1],
+  ) => Promise<{ lines: string[]; code: number; errors: string[] }>;
   cleanup: () => void;
 }
 
@@ -122,17 +126,19 @@ function withRepo(fn: (f: Fixture) => Promise<void>): () => Promise<void> {
       const main = git(clone, ["rev-parse", "main"]);
       const lines: string[] = [];
 
+      const errors: string[] = [];
       const run: Fixture["run"] = async (extra = {}) => {
         lines.length = 0;
+        errors.length = 0;
         const code = await tickCommand(["--repo=app"], {
           cwd: home,
           env: ENV,
           now: () => NOW,
           out: (line) => lines.push(line),
-          err: () => undefined,
+          err: (line) => errors.push(line),
           ...extra,
         });
-        return { lines: [...lines], code };
+        return { lines: [...lines], code, errors: [...errors] };
       };
 
       await fn({
@@ -208,8 +214,8 @@ test(
   withRepo(async (f) => {
     // The stores the tick reads exist before the pass, so a pass that wrote to
     // them could be seen writing.
-    const { lines, code } = await f.run({ main: f.main });
-    assert.equal(code, 0);
+    const { lines, code, errors } = await f.run({ main: f.main });
+    assert.equal(code, 0, `the pass refused: ${errors.join("\n")}`);
     assert.equal(lines.length, 1, `one line, got:\n${lines.join("\n")}`);
     assert.match(lines[0] ?? "", /^open-thread app: 0002-a-brief is approved on app/);
     assert.deepEqual(
@@ -230,6 +236,12 @@ test(
     const { lines, code } = await f.run({ main });
     assert.equal(code, 0);
     assert.deepEqual(lines, []);
+    const threads = ThreadStore.open(join(f.home, DEFAULT_THREADS_DB));
+    try {
+      assert.deepEqual(threads.all(), [], "an unapproved issue opens no thread");
+    } finally {
+      threads.close();
+    }
   }),
 );
 
@@ -250,7 +262,7 @@ test(
 );
 
 test(
-  "the stores keep their bytes across a pass",
+  "a pass that decides nothing keeps the stores' bytes",
   withRepo(async (f) => {
     // The stores a deployment has before its first tick: the jobs and the
     // ledger in `var/loom.db`, the threads in the weaver's file. They are made
@@ -266,11 +278,17 @@ test(
     // make one row a pass could be seen writing; a store with no rows changes
     // nothing a reader can tell apart, which is what "keeps its bytes" means
     // here: no row a view reads moved, and no table the pass writes appeared.
+    // The approved issue is removed and the commit names it no longer, so the
+    // pass decides nothing and has nothing to write.
+    rmSync(join(f.repo, "plan", "issues", "0002-a-brief.md"));
+    git(f.repo, ["add", "-A"]);
+    git(f.repo, ["commit", "--quiet", "-m", "chore: remove the approval"]);
+    const main = git(f.repo, ["rev-parse", "HEAD"]);
     const before = storeBytes(f.home);
     const rowsBefore = rowCounts(f.home);
-    const { lines, code } = await f.run({ main: f.main });
+    const { lines, code } = await f.run({ main });
     assert.equal(code, 0);
-    assert.equal(lines.length, 1);
+    assert.deepEqual(lines, []);
     assert.deepEqual(rowCounts(f.home), rowsBefore, "the tick wrote no row");
     assert.deepEqual([...storeBytes(f.home).keys()], [...before.keys()]);
   }),
@@ -281,8 +299,14 @@ test(
   withRepo(async (f) => {
     const first = await f.run({ main: f.main });
     const second = await f.run({ main: f.main });
-    assert.equal(first.lines.length, 1);
-    assert.equal(second.lines.length, 1, "the second pass is not refused by the first one's lock");
+    assert.deepEqual(
+      first.lines.map((line) => line.split(" ")[0]),
+      ["open-thread"],
+    );
+    // The first pass wrote the thread; the second reads it, and a thread the
+    // tick has just opened is `waiting`, which decides nothing yet.
+    assert.equal(second.code, 0);
+    assert.deepEqual(second.lines, [], "the second pass ran, and the first pass's lock is gone");
   }),
 );
 
