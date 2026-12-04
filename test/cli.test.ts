@@ -174,7 +174,10 @@ test("loom cancel refuses a leased job's hold and finish, and a finished job", (
     const second = loom(["claim", "--worker=w1"], cwd).trim().split(" ");
     assert.equal(second[0], "claimed", "the store hands out the queued job");
     assert.equal(second[1], "j2");
-    const finished = loom(["done", "j2", `--fence=${second[3] ?? ""}`], cwd);
+    const finished = loom(
+      ["done", "j2", `--fence=${second[3] ?? ""}`, "--branch=job/j2", "--head=abc"],
+      cwd,
+    );
     assert.match(finished, /^succeeded j2/);
     const terminal = loomFails(["cancel", "j2"], cwd);
     assert.equal(terminal.status, 1);

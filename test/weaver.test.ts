@@ -182,7 +182,10 @@ test("startWeaver monitors: a job finished green is landed and the sentence says
       const store = Store.open(join(dir, DEFAULT_DB));
       try {
         const lease = await store.claim("w", 120_000, clock.at);
-        if (lease !== null) await store.finish(lease.jobId, lease.fence, "succeeded", clock.at);
+        if (lease !== null) await store.finish(lease.jobId, lease.fence, "succeeded", clock.at, {
+          branch: `job/${lease.jobId}`,
+          head: "a".repeat(40),
+        });
       } finally {
         store.close();
       }

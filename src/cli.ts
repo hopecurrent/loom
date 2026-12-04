@@ -13,7 +13,7 @@ export const USAGE = `usage: loom <command>
           [--model=ID]           (the model this job runs; default: the worker's LOOM_MODEL)
   claim   --worker=NAME [--ttl=MS]
   hold    ID --fence=N
-  done    ID --fence=N [--outcome=succeeded|failed]
+  done    ID --fence=N [--branch=NAME --head=COMMIT]
   fail    ID --fence=N
   cancel  ID [--reason=TEXT]
   reap
@@ -122,9 +122,15 @@ export async function brokerCommand(argv: readonly string[], deps: BrokerDeps): 
         const id = positional[0] ?? text(flags, "id") ?? "";
         const fence = number_(flags, "fence");
         if (fence === undefined) throw new Error("--fence is required");
+        // A green result names its candidate; `done` without both is the
+        // store's refusal, so the caller reads one message for one rule.
+        const candidate = {
+          branch: text(flags, "branch") ?? "",
+          head: text(flags, "head") ?? "",
+        };
         const outcome = command === "fail" ? "failed" : (text(flags, "outcome") ?? "succeeded");
         if (outcome !== "succeeded" && outcome !== "failed") throw new Error("--outcome is succeeded or failed");
-        const ok = await jobs.finish(id, fence, outcome, now());
+        const ok = await jobs.finish(id, fence, outcome, now(), candidate);
         if (!ok) {
           err(`refused: ${id} fence ${fence} is stale`);
           return 1;

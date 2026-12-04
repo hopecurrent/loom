@@ -176,7 +176,7 @@ test("a_worker_that_lost_its_lease_cannot_report_a_result", async () => {
 
     // The zombie wakes up and reports with the fence it was given.
     assert.equal(
-      await store.finish(claimed.jobId, claimed.fence, "succeeded", 100 + TTL + 1),
+      await store.finish(claimed.jobId, claimed.fence, "succeeded", 100 + TTL + 1, { branch: "job/j10", head: "a".repeat(40) }),
       false,
     );
     assert.equal((await store.job("j10"))?.state, "queued");
@@ -186,7 +186,7 @@ test("a_worker_that_lost_its_lease_cannot_report_a_result", async () => {
     assert.ok(again);
     assert.equal(again.fence, claimed.fence + 2);
     assert.equal(
-      await store.finish(again.jobId, again.fence, "succeeded", 100 + TTL + 2),
+      await store.finish(again.jobId, again.fence, "succeeded", 100 + TTL + 2, { branch: "job/j10", head: "a".repeat(40) }),
       true,
     );
   });
@@ -204,7 +204,7 @@ test("a_stale_result_is_refused_and_the_row_is_byte_identical", async () => {
 
     const before = rowBytes(path, "j10");
     assert.equal(
-      await store.finish("j10", first.fence, "succeeded", 100 + TTL + 2),
+      await store.finish("j10", first.fence, "succeeded", 100 + TTL + 2, { branch: "job/j10", head: "a".repeat(40) }),
       false,
     );
     assert.equal(rowBytes(path, "j10"), before, "the stale result changed nothing");
@@ -247,7 +247,7 @@ test("finishing_a_job_releases_its_slot", async () => {
     const limits = { maxPerRepo: 1 };
     const first = await store.claim("w1", TTL, 100, limits);
     assert.ok(first);
-    assert.equal(await store.finish(first.jobId, first.fence, "succeeded", 101), true);
+    assert.equal(await store.finish(first.jobId, first.fence, "succeeded", 101, { branch: "job/j10", head: "a".repeat(40) }), true);
     assert.equal(await store.lease(first.jobId), undefined);
     assert.equal((await store.job(first.jobId))?.state, "succeeded");
     assert.ok(await store.claim("w2", TTL, 102, limits));
@@ -342,7 +342,7 @@ test("a_cancelled_job_is_never_claimed_again_and_neither_claim_nor_finish_accept
     assert.equal(await store.lease("j10"), undefined);
 
     assert.equal(await store.hold("j10", 0, 101), false, "the old fence cannot hold it");
-    assert.equal(await store.finish("j10", 0, "succeeded", 101), false);
+    assert.equal(await store.finish("j10", 0, "succeeded", 101, { branch: "job/j10", head: "a".repeat(40) }), false);
 
     // The oldest job is cancelled, so the next claim takes the other one.
     const claimed = await store.claim("w1", TTL, 102);
@@ -371,7 +371,7 @@ test("a_leased_job_cancelled_refuses_its_workers_hold_and_finish", async () => {
     assert.equal(await store.lease("j10"), undefined, "the lease is gone");
 
     assert.equal(await store.hold("j10", lease.fence, 160), false, "hold is refused");
-    assert.equal(await store.finish("j10", lease.fence, "succeeded", 160), false, "finish is refused");
+    assert.equal(await store.finish("j10", lease.fence, "succeeded", 160, { branch: "job/j10", head: "a".repeat(40) }), false, "finish is refused");
     const stored = await store.job("j10");
     assert.equal(stored?.state, "cancelled");
     assert.equal(stored?.fence, lease.fence + 1);
@@ -402,7 +402,7 @@ test("a_finished_job_is_terminal_and_cannot_be_cancelled", async () => {
     await store.enqueue(job("j10", 10));
     const lease = await store.claim("w1", TTL, 100);
     assert.ok(lease);
-    assert.equal(await store.finish("j10", lease.fence, "succeeded", 150), true);
+    assert.equal(await store.finish("j10", lease.fence, "succeeded", 150, { branch: "job/j10", head: "a".repeat(40) }), true);
     const before = rowBytes(path, "j10");
 
     const result = await store.cancel("j10", "too late", 200);

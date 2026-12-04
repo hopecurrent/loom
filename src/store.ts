@@ -23,7 +23,7 @@ import {
   parseState,
   pick,
 } from "./core/index.ts";
-import type { Job, Lease, Limits, State } from "./core/index.ts";
+import type { Job, JobCandidate, Lease, Limits, State } from "./core/index.ts";
 
 /** Where the store lives, relative to the directory loom runs in. */
 export const DEFAULT_DB = "var/loom.db";
@@ -45,10 +45,20 @@ export const ADDED_JOB_COLUMNS = [
   { name: "input_commit", declaration: "input_commit TEXT" },
   // 0063: the model the job runs on; null runs LOOM_MODEL.
   { name: "model", declaration: "model TEXT" },
+  // 0064: the branch and head a green result offers the gate; null until it does.
+  { name: "candidate_branch", declaration: "candidate_branch TEXT" },
+  { name: "candidate_head", declaration: "candidate_head TEXT" },
 ] as const;
 
 /** How an attempt ended. Loom records the worker's report, not the verdict. */
 export type Outcome = "succeeded" | "failed";
+
+/**
+ * What a green result offers the gate: the branch the run committed on and the
+ * head that branch holds. The runner reads the head when the run ends, so the
+ * gate tests the commit the run left and not whatever the tip holds later.
+ */
+export type { JobCandidate };
 
 /**
  * What a cancel did.
@@ -111,7 +121,17 @@ export interface Jobs {
   enqueue(job: JobInput): Promise<Job>;
   claim(worker: string, ttlMs: number, now: number, limits?: Limits): Promise<Lease | null>;
   hold(id: string, fence: number, now: number, ttlMs?: number): Promise<boolean>;
-  finish(id: string, fence: number, outcome: Outcome, now: number): Promise<boolean>;
+  /**
+   * Report the end of an attempt. A `succeeded` result names its candidate,
+   * and the store refuses one that does not; a `failed` result names none.
+   */
+  finish(
+    id: string,
+    fence: number,
+    outcome: Outcome,
+    now: number,
+    candidate?: JobCandidate | null,
+  ): Promise<boolean>;
   cancel(id: string, reason: string | null, now: number): Promise<CancelResult>;
   reap(now: number): Promise<number>;
   lease(id: string): Promise<Lease | undefined>;
@@ -171,10 +191,23 @@ function jobFromRow(row: Row): Job {
     attempts: num(row.attempts),
     maxAttempts: num(row.max_attempts),
     fence: num(row.fence),
+    candidate: candidateFromRow(row),
     state,
     createdAt: num(row.created_at),
     updatedAt: num(row.updated_at),
   };
+}
+
+/**
+ * The candidate a row names, or `null` when it names none. Both halves are
+ * written together, so a row that holds one and not the other names nothing.
+ */
+function candidateFromRow(row: Row): JobCandidate | null {
+  const branch = nullableText(row.candidate_branch);
+  const head = nullableText(row.candidate_head);
+  if (branch === null || head === null) return null;
+  if (blank(branch) || blank(head)) return null;
+  return { branch, head };
 }
 
 function leaseFromRow(row: Row): Lease {
@@ -419,25 +452,50 @@ export class Store implements Jobs {
   /**
    * Report the end of an attempt. Only the current fence on a job still in
    * custody may write; a stale report changes no row and appends no event.
+   *
+   * A green result names the branch and head it offers the gate, and a green
+   * result without both is refused inside this transaction: nothing is written
+   * and no event is appended, because a run that cannot say what it produced
+   * gives the gate nothing to test. A red result names no candidate, and one it
+   * carries is not recorded.
    */
   async finish(
     id: string,
     fence: number,
     outcome: Outcome,
     now: number,
+    candidate: JobCandidate | null = null,
   ): Promise<boolean> {
     if (outcome !== "succeeded" && outcome !== "failed") return false;
     const jobId = required("id", id);
     const presented = whole("fence", fence, 0);
     const at = whole("now", now, 0);
 
+    const branch = outcome === "succeeded" ? (candidate?.branch ?? "") : "";
+    const head = outcome === "succeeded" ? (candidate?.head ?? "") : "";
+    const namesNothing = outcome === "succeeded" && (blank(branch) || blank(head));
+
     return this.inTransaction(() => {
+      // Custody first: a worker whose fence went stale is told that, not what
+      // its result was missing. A live fence may not report a green result that
+      // names no candidate, and the refusal writes nothing.
+      if (namesNothing) {
+        const job = this.jobSync(jobId);
+        if (job === undefined || job.fence !== presented || !holdsCustody(job.state)) {
+          return false;
+        }
+        throw new Error(
+          `a succeeded result names its candidate: ${jobId} names no branch and head`,
+        );
+      }
+
       const changed = this.db
         .prepare(
-          `UPDATE jobs SET state = ?, updated_at = ?
+          `UPDATE jobs
+              SET state = ?, updated_at = ?, candidate_branch = ?, candidate_head = ?
             WHERE id = ? AND fence = ? AND state IN ('leased', 'running')`,
         )
-        .run(outcome, at, jobId, presented);
+        .run(outcome, at, branch === "" ? null : branch, head === "" ? null : head, jobId, presented);
       if (Number(changed.changes) !== 1) return false;
 
       this.db.prepare("DELETE FROM leases WHERE job_id = ?").run(jobId);
@@ -547,7 +605,8 @@ export class Store implements Jobs {
     return this.db
       .prepare(
         `SELECT id, source, repo, base, task, input_commit, model, agent, priority,
-                attempts, max_attempts, fence, state, created_at, updated_at
+                attempts, max_attempts, fence, candidate_branch, candidate_head,
+                state, created_at, updated_at
            FROM jobs ORDER BY created_at ASC, id ASC`,
       )
       .all()
@@ -563,7 +622,8 @@ export class Store implements Jobs {
     const row = this.db
       .prepare(
         `SELECT id, source, repo, base, task, input_commit, model, agent, priority,
-                attempts, max_attempts, fence, state, created_at, updated_at
+                attempts, max_attempts, fence, candidate_branch, candidate_head,
+                state, created_at, updated_at
            FROM jobs WHERE id = ?`,
       )
       .get(id);
@@ -574,7 +634,8 @@ export class Store implements Jobs {
     return this.db
       .prepare(
         `SELECT id, source, repo, base, task, input_commit, model, agent, priority,
-                attempts, max_attempts, fence, state, created_at, updated_at
+                attempts, max_attempts, fence, candidate_branch, candidate_head,
+                state, created_at, updated_at
            FROM jobs WHERE state = 'queued'`,
       )
       .all()

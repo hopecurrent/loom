@@ -100,6 +100,12 @@ export interface Job {
   attempts: number;
   maxAttempts: number;
   fence: number;
+  /**
+   * The branch and head a green result offers the gate. A result that says
+   * `succeeded` names both; before it does, and for a run that is still out,
+   * both are `null`. A red result names nothing.
+   */
+  candidate: JobCandidate | null;
   state: State;
   createdAt: number;
   updatedAt: number;
@@ -118,6 +124,17 @@ export interface Lease {
   fence: number;
   until: number;
   repo: string;
+}
+
+/**
+ * What a green run produced, for the gate to test: the branch it committed on
+ * and the head that branch holds. The runner reads the head when the run ends,
+ * so the gate tests the commit the run left rather than whatever the branch
+ * points at by the time the lander arrives.
+ */
+export interface JobCandidate {
+  branch: string;
+  head: string;
 }
 
 export interface Limits {

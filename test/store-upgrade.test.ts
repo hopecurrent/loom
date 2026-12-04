@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
-// A store made before 0062 has a `jobs` table with no `input_commit`, and one
-// made before 0063 has none named `model`; `CREATE TABLE IF NOT EXISTS` leaves
+// A store made before 0062 has a `jobs` table with no `input_commit`, one made
+// before 0063 has none named `model`, and one made before 0064 has neither
+// `candidate_branch` nor `candidate_head`; `CREATE TABLE IF NOT EXISTS` leaves
 // it that way. Opening it must add the columns, so an enqueue works and the
 // rows already there still read. Opening it a second time changes nothing.
 //
@@ -17,7 +18,8 @@ import type { JobInput } from "../src/store.ts";
 
 /**
  * The `jobs` table as it stood before 0062: every column but `input_commit`.
- * 0063's `model` is added at open too, so one old table proves both.
+ * 0063's `model` and 0064's `candidate_branch` and `candidate_head` are added
+ * at open too, so one old table proves all four.
  */
 const OLD_JOBS = `
 CREATE TABLE jobs (
@@ -84,6 +86,8 @@ test("an older store gains the columns, and enqueues", async () => {
     const path = oldStore(dir);
     assert.ok(!columns(path).includes("input_commit"));
     assert.ok(!columns(path).includes("model"), "0063's column is absent too");
+    assert.ok(!columns(path).includes("candidate_branch"), "0064's columns are absent too");
+    assert.ok(!columns(path).includes("candidate_head"), "0064's columns are absent too");
 
     const store = Store.open(path);
     try {
@@ -93,15 +97,19 @@ test("an older store gains the columns, and enqueues", async () => {
       assert.equal(old?.id, "old");
       assert.equal(old?.inputCommit, null);
       assert.equal(old?.model, null, "an older row names no model");
+      assert.equal(old?.candidate, null, "an older row names no candidate");
       assert.equal(added?.id, "new");
       assert.equal(added?.inputCommit, null);
       assert.equal(added?.model, null);
+      assert.equal(added?.candidate, null);
     } finally {
       store.close();
     }
 
     assert.ok(columns(path).includes("input_commit"));
     assert.ok(columns(path).includes("model"));
+    assert.ok(columns(path).includes("candidate_branch"));
+    assert.ok(columns(path).includes("candidate_head"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

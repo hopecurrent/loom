@@ -28,6 +28,7 @@ belongs to the gate.
 | task | a path or reference to the instruction the agent reads |
 | input commit | the commit the task file is read from, when the job names one |
 | model | the model the job's agent runs on, when the job names one |
+| candidate | the branch a green run left, and the commit that branch held then |
 | agent | which worker image and configuration runs the task |
 | attempt | one claim of one job; a job may be claimed more than once |
 | state | what kind of custody the job is in |
@@ -67,6 +68,14 @@ MUST compare the model its usage names with the job's, and a difference MUST
 fail the run with the reason `configuration`, because a run on another model is
 not the run the caller asked for. A job that names no model runs the worker's
 `LOOM_MODEL`, and this rule's comparison does not apply to it.
+
+**`JOB-candidate`.** A result that is `succeeded` MUST name its candidate: the
+branch the run committed on and the head that branch held when the run ended.
+The store MUST refuse a `succeeded` result that names no branch or no head, and
+the refusal MUST change no row and append no event. The head is read when the
+run ends, so a gate reading the record tests the commit the run left and not
+whatever the branch points at when the gate arrives. A result that is `failed`
+names no candidate, and a candidate it carries MUST NOT be recorded.
 
 **`JOB-priority`.** A job MUST carry an integer priority, defaulting to 0.
 Selection MUST prefer a higher priority.

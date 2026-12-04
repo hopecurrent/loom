@@ -40,7 +40,7 @@ import { hostname, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { parseArgs } from "./args.ts";
 import { DEFAULT_TTL_MS } from "./core/index.ts";
-import type { Job, Lease } from "./core/index.ts";
+import type { Job, JobCandidate, Lease } from "./core/index.ts";
 import { DEFAULT_FIX_DB, failureFromLand, failureFromRun, FixDb, onFailure } from "./fix.ts";
 import type { Failure, FixResult } from "./fix.ts";
 import type { LandResult } from "./land.ts";
@@ -187,6 +187,12 @@ export interface RunOutcome extends AgentResult {
   outcome: "succeeded" | "failed";
   worktree: string;
   branch: string;
+  /**
+   * The branch and head a green result offered the gate, or `null` when the run
+   * did not go green. It is what the runner recorded, so a caller reads the same
+   * commit the store holds.
+   */
+  candidate: JobCandidate | null;
   logPath: string;
   ledgerRunId: string | null;
   ledgerError: string | null;
@@ -1187,6 +1193,10 @@ export async function runJob(
     );
   }
 
+  // The candidate a green result offers the gate: the branch and the head it
+  // held when the run ended. Read once, here, so the gate tests that commit and
+  // not whatever the branch points at when the lander arrives.
+  let candidate: JobCandidate | null = null;
   if (outcome === "succeeded" && prepared !== undefined) {
     if (!branchExists(prepared.path, prepared.branch)) {
       outcome = "failed";
@@ -1200,6 +1210,14 @@ export async function runJob(
       if (tip !== null && base !== null && tip === base) {
         outcome = "failed";
         error = `the run left no commit on ${prepared.branch}; the branch still sits at ${base.slice(0, 7)}`;
+        appendLog(logPath, `loom: ${error}`);
+      } else if (tip !== null) {
+        candidate = { branch: prepared.branch, head: tip };
+      } else {
+        // The branch is there but git cannot name its head: the gate has
+        // nothing to test, so the run is not green.
+        outcome = "failed";
+        error = `git cannot name the head of ${prepared.branch}`;
         appendLog(logPath, `loom: ${error}`);
       }
     }
@@ -1225,6 +1243,10 @@ export async function runJob(
       appendLog(logPath, `loom: configuration: ${message}`);
     }
   }
+
+  // A run the store will not take as green names no candidate: the branch it
+  // left is still there, but there is nothing the gate may land.
+  if (outcome !== "succeeded") candidate = null;
 
   let ledgerRunId: string | null = null;
   let ledgerError: string | null = null;
@@ -1276,7 +1298,7 @@ export async function runJob(
   let finished: boolean | null = null;
   if (options.jobs !== undefined) {
     try {
-      finished = await options.jobs.finish(job.id, lease.fence, outcome, endedAt);
+      finished = await options.jobs.finish(job.id, lease.fence, outcome, endedAt, candidate);
       if (!finished) appendLog(logPath, "loom: result refused; the fence is stale");
     } catch (caught) {
       finished = false;
@@ -1291,6 +1313,7 @@ export async function runJob(
     outcome,
     worktree: prepared?.path ?? worktreePath,
     branch,
+    candidate,
     logPath,
     ledgerRunId,
     ledgerError,

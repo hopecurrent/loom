@@ -37,7 +37,7 @@ test("enqueue, claim, hold and done, in one transcript", async () => {
   assert.equal(await h.run(["hold", "j1", "--fence=1"]), 0);
   assert.equal(h.lines[2], "hold j1 fence 1");
 
-  assert.equal(await h.run(["done", "j1", "--fence=1"]), 0);
+  assert.equal(await h.run(["done", "j1", "--fence=1", "--branch=job/j1", "--head=abc"]), 0);
   assert.equal(h.lines[3], "succeeded j1");
   h.close();
 });

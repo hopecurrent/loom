@@ -23,6 +23,10 @@ CREATE TABLE IF NOT EXISTS jobs (
   attempts     INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
   max_attempts INTEGER NOT NULL DEFAULT 2 CHECK (max_attempts >= 1),
   fence        INTEGER NOT NULL DEFAULT 0 CHECK (fence >= 0),
+  candidate_branch TEXT,
+        -- the branch a green result offers the gate; null until it does
+  candidate_head   TEXT,
+        -- the head that branch held when the run ended
   state        TEXT    NOT NULL DEFAULT 'queued',
         -- queued | leased | running | succeeded | failed | cancelled | lost
   created_at   INTEGER NOT NULL,
