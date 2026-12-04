@@ -1,0 +1,493 @@
+// SPDX-License-Identifier: LicenseRef-Proprietary
+/**
+ * The tick: one pass of the timer that calls loom.
+ *
+ * A weaver is one long command that polls a batch and exits. Loom also runs
+ * where no process lives for long: a timer outside loom calls `loom weaver
+ * tick` once, and that call does one pass and exits.
+ *
+ * One pass is five steps, in this order, and each is one place in this file:
+ *
+ *  1. take the tick lock for the target; a tick that finds it held exits 0,
+ *     because the holder is about to do this pass;
+ *  2. fetch the target's remote into its clone;
+ *  3. build the view: the approved issues, the threads, the jobs and leases,
+ *     the `main` commit, the day's spend from the ledger, and the caps and
+ *     allowed models from the environment;
+ *  4. call `decide` with the view and `now`;
+ *  5. print one line per action, and apply none.
+ *
+ * The tick decides nothing of its own: every answer is `decide`'s
+ * (`src/core/decide.ts`). It writes no store it decides from — its own lock is
+ * the one file it writes — so the jobs, the threads and the ledger keep their
+ * rows across a pass. The clock is an argument, as it is everywhere in the
+ * core.
+ */
+
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { FrontMatterApproved } from "./approved.ts";
+import type { ApprovedIssue } from "./approved.ts";
+import type { Action, ApprovedView, LandView, View } from "./core/index.ts";
+import { decide } from "./core/index.ts";
+import { DEFAULT_LAND_DB, LandDb } from "./land.ts";
+import type { LandRecord } from "./land.ts";
+import { DEFAULT_DB as LEDGER_DB, Ledger } from "./ledger.ts";
+import { resolveRepo } from "./runner.ts";
+import { DEFAULT_DB as STORE_DB, Store } from "./store.ts";
+import type { ThreadDb } from "./thread.ts";
+import { parseDayCap, parseModelsAllowed, utcDay } from "./worker.ts";
+
+/** Where the tick's lock lives, relative to the directory loom runs in. */
+export const DEFAULT_TICK_DB = "var/tick.db";
+
+/**
+ * Where the threads live, relative to the directory loom runs in: the weaver's
+ * file, because the thread record is its table. It is named here rather than
+ * imported from `src/thread.ts`, which imports the weaver, which loads this
+ * file for the `tick` verb; a constant that imports its way back here is a
+ * cycle the module loader refuses.
+ */
+export const DEFAULT_THREADS_DB = "var/weaver.db";
+
+/**
+ * How long one tick may hold its lock. A pass that died holding it must not
+ * stop every later pass, so the lock expires; a pass that is alive releases it
+ * in `finally`, well inside this.
+ */
+export const DEFAULT_TICK_TTL_MS = 10 * 60 * 1000;
+
+/** A refusal a person can act on. The command exits 2. */
+export class TickError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "TickError";
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * The target.
+ * ------------------------------------------------------------------ */
+
+/** The name a target is known by: its repository's directory name, without `.git`. */
+export function targetName(repo: string): string {
+  const parts = resolve(repo).split("/").filter((part) => part !== "");
+  const last = parts.at(-1) ?? "";
+  return last.replace(/\.git$/, "");
+}
+
+/**
+ * The commit on one of the target's branches, from the clone the tick reads.
+ * `undefined` when the branch does not exist: a target with no `main` has no
+ * commit for the view to land on.
+ */
+export function commitOf(repo: string, base: string): string | undefined {
+  const ran = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${base}^{commit}`], {
+    cwd: repo,
+    encoding: "utf8",
+  });
+  return ran.status === 0 ? ran.stdout.trim() : undefined;
+}
+
+/* ------------------------------------------------------------------ *
+ * The lock: one row, taken in one transaction.
+ * ------------------------------------------------------------------ */
+
+/**
+ * The tick lock. It is a file of its own rather than a row beside the threads,
+ * so a tick writes no store it decides from: the thread store, the job store
+ * and the ledger keep their bytes across a pass.
+ *
+ * The row is the lock; `token` only grows, so a pass that lost its lock can
+ * tell it no longer holds it. Expiry is inclusive: at `until` the lock is
+ * already free to take.
+ */
+export class TickLock {
+  private readonly db: DatabaseSync;
+
+  private constructor(db: DatabaseSync) {
+    this.db = db;
+  }
+
+  static open(path: string = DEFAULT_TICK_DB): TickLock {
+    mkdirSync(dirname(path), { recursive: true });
+    const db = new DatabaseSync(path);
+    db.exec(
+      `PRAGMA journal_mode = WAL;
+       PRAGMA busy_timeout = 5000;
+       CREATE TABLE IF NOT EXISTS tick_lock (
+         target TEXT    PRIMARY KEY,
+         holder TEXT,
+         token  INTEGER NOT NULL,
+         until  INTEGER NOT NULL
+       );`,
+    );
+    return new TickLock(db);
+  }
+
+  close(): void {
+    this.db.close();
+  }
+
+  /** Take the lock for `target`, or `null` when another pass holds it. */
+  take(target: string, holder: string, ttlMs: number, now: number): number | null {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const row = this.db
+        .prepare("SELECT holder, token, until FROM tick_lock WHERE target = ?")
+        .get(target);
+      if (row !== undefined && row.holder !== null && now < Number(row.until)) {
+        this.db.exec("COMMIT");
+        return null;
+      }
+      const token = row === undefined ? 1 : Number(row.token) + 1;
+      this.db
+        .prepare(
+          `INSERT INTO tick_lock (target, holder, token, until) VALUES (?, ?, ?, ?)
+           ON CONFLICT (target) DO UPDATE SET holder = excluded.holder,
+             token = excluded.token, until = excluded.until`,
+        )
+        .run(target, holder, token, now + ttlMs);
+      this.db.exec("COMMIT");
+      return token;
+    } catch (error) {
+      try {
+        this.db.exec("ROLLBACK");
+      } catch {
+        // The original error is the one worth reporting.
+      }
+      throw error;
+    }
+  }
+
+  /** Free the lock if `token` still holds it. A stale release changes nothing. */
+  release(target: string, token: number): void {
+    this.db
+      .prepare("UPDATE tick_lock SET holder = NULL WHERE target = ? AND token = ?")
+      .run(target, token);
+  }
+
+  /** Who holds the lock now, if anyone. */
+  holder(target: string, now: number): string | null {
+    const row = this.db
+      .prepare("SELECT holder, until FROM tick_lock WHERE target = ?")
+      .get(target);
+    if (row === undefined || row.holder === null || now >= Number(row.until)) return null;
+    return String(row.holder);
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * The fetch.
+ * ------------------------------------------------------------------ */
+
+/**
+ * Fetch the target's remote into its clone, so the `main` the view reads is the
+ * remote's. A clone with no remote has nothing to fetch and is not an error:
+ * a target on this desk is the repository itself.
+ */
+export function fetchRemote(repo: string): void {
+  const remotes = spawnSync("git", ["remote"], { cwd: repo, encoding: "utf8" });
+  if (remotes.status !== 0) {
+    throw new TickError(`git remote in ${repo}: ${remotes.stderr.trim()}`);
+  }
+  if (remotes.stdout.split("\n").every((line) => line.trim() === "")) return;
+  const ran = spawnSync("git", ["fetch", "--quiet", "--prune", "--all"], {
+    cwd: repo,
+    encoding: "utf8",
+    timeout: 300_000,
+  });
+  if (ran.status !== 0) {
+    throw new TickError(`git fetch in ${repo}: ${(ran.stderr ?? "").trim() || `exit ${ran.status}`}`);
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * The view.
+ * ------------------------------------------------------------------ */
+
+export interface ViewInput {
+  /** The target's clone: the repository the approved issues and `main` are read from. */
+  repo: string;
+  /** The target's name; the name its threads record. Default: the clone's directory. */
+  target?: string;
+  /** The branch `main` stands on. Default: `main`. */
+  base?: string;
+  /** The view's time. */
+  now: number;
+  env: NodeJS.ProcessEnv;
+  /** The commit `base` holds. Default: read from the clone. */
+  main?: string;
+  /** The approved issues. Default: the front matter of `main`'s commit. */
+  approved?: readonly ApprovedView[];
+  threads: ThreadDb;
+  jobs: Store;
+  ledger: Ledger;
+  /** The lander's record: every land it tried for this target. */
+  lands?: LandDb;
+  /** The worktrees on disk. Empty when none were read. */
+  worktrees?: View["worktrees"];
+}
+
+/**
+ * The model a thread opened for an approved issue runs.
+ *
+ * An issue states no model of its own, and the front matter's `model` is not
+ * one: the view must hold a model the deployment allows, so a thread's model is
+ * `LOOM_MODEL` when the issue is inside the allowed list, and otherwise the
+ * first model the list allows. An issue whose model is not allowed would open a
+ * thread that never starts (`mayStart`, `src/core/decide.ts`), so the list
+ * decides and no thread is opened on a model the deployment cannot run.
+ */
+export function issueModel(allowed: readonly string[], deploymentModel: string | undefined): string {
+  const named = deploymentModel?.trim() ?? "";
+  if (named !== "" && allowed.includes(named)) return named;
+  return allowed[0] ?? named;
+}
+
+/**
+ * The threads the lander's record speaks for: every land tried for this
+ * target, as `decide` reads them, so a candidate whose head the gate has
+ * already refused on this `main` is not offered again.
+ *
+ * The record names a repository rather than a thread's target, so a record is
+ * this target's when its repository's name is the target's name.
+ *
+ * The record keeps no head: it records the tree the checks saw and the commit a
+ * land left, so a record answers `head` with nothing.
+ */
+export function landedHere(records: readonly LandRecord[], target: string): LandView[] {
+  return records
+    .filter((record) => targetName(record.repo) === target)
+    .sort((a, b) => a.id - b.id)
+    .map((record) => ({
+      base: record.baseCommit ?? "",
+      branch: record.branch,
+      head: "",
+      landed: record.outcome === "landed",
+    }));
+}
+
+/**
+ * The view one decision is made from, read from the stores and the
+ * environment. It writes nothing.
+ *
+ * The day's spend is the ledger's rows for the UTC day of `now`; the day's cap
+ * and the allowed models are the deployment's, read from `LOOM_DAY_CAP_USD` and
+ * `LOOM_MODELS_ALLOWED` as a worker reads them. A cap that is unset or not a
+ * cap is `0`: the tick starts nothing rather than starting without a limit. A
+ * list that is unset is empty: no model is allowed, so no job is queued.
+ */
+export async function buildView(input: ViewInput): Promise<View> {
+  const target = input.target ?? targetName(input.repo);
+  const base = input.base ?? "main";
+  const main = input.main ?? commitOf(input.repo, base);
+  if (main === undefined) {
+    throw new TickError(`${input.repo} has no ${base}: a tick needs the commit to decide on`);
+  }
+
+  const dayCapMicroUsd = parseDayCap(input.env.LOOM_DAY_CAP_USD) ?? 0;
+  const models = parseModelsAllowed(input.env.LOOM_MODELS_ALLOWED);
+  const model = issueModel(models, input.env.LOOM_MODEL);
+
+  const approved =
+    input.approved ??
+    new FrontMatterApproved({ base }).approved(input.repo).map((issue: ApprovedIssue) => ({
+      id: issue.id,
+      target,
+      task: issue.task,
+      blockedBy: issue.blockedBy,
+      priority: issue.priority,
+      commit: main,
+      model,
+    }));
+
+  const view: View = {
+    approved,
+    threads: input.threads.all(target),
+    jobs: await input.jobs.jobs(),
+    leases: await input.jobs.leases(),
+    main,
+    spentTodayMicroUsd: input.ledger.dayTotal(utcDay(input.now)).microUsd,
+    dayCapMicroUsd,
+    models,
+  };
+  if (input.lands !== undefined) view.lands = landedHere(input.lands.records(), target);
+  if (input.worktrees !== undefined) view.worktrees = input.worktrees;
+  return view;
+}
+
+/* ------------------------------------------------------------------ *
+ * The line.
+ * ------------------------------------------------------------------ */
+
+/**
+ * One line for one action: its kind, the target it is about, and the one
+ * sentence a person reads. A `reap` names no target, so its line names only the
+ * job. It is the whole of what the tick prints.
+ */
+export function actionLine(action: Action): string {
+  const about = "target" in action ? ` ${action.target}` : "";
+  return `${action.kind}${about}: ${action.reason}`;
+}
+
+/* ------------------------------------------------------------------ *
+ * The pass.
+ * ------------------------------------------------------------------ */
+
+export interface TickDeps {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  now?: () => number;
+  out?: (line: string) => void;
+  err?: (line: string) => void;
+  /** Who holds the tick lock. Default: this process, by pid. */
+  holder?: string;
+  /** Where the lock lives. Default: `var/tick.db` under `cwd`. */
+  lockPath?: string;
+  /** Where the lander's record lives. Default: `var/land.db` under `cwd`. */
+  landPath?: string;
+  /** The commit `base` holds. Default: read from the clone. */
+  main?: string;
+  /** The worktrees on disk. */
+  worktrees?: View["worktrees"];
+}
+
+export interface TickResult {
+  /** False when another pass held the lock; the pass then did nothing. */
+  ran: boolean;
+  /** What `decide` returned, in the order it returned them. */
+  actions: Action[];
+}
+
+/**
+ * One pass: the lock, the fetch, the view, `decide`, and the lines.
+ *
+ * A tick writes no store it decides from. The only file it writes is its own
+ * lock, which is taken and given back around the pass.
+ */
+export async function tick(argv: readonly string[], deps: TickDeps = {}): Promise<TickResult> {
+  const cwd = deps.cwd ?? process.cwd();
+  const env = deps.env ?? process.env;
+  const now = (deps.now ?? Date.now)();
+  const out = deps.out ?? ((line: string) => console.log(line));
+
+  const flags = parseFlags(argv);
+  const repoFlag = flags.get("repo");
+  if (repoFlag === undefined) throw new TickError(TICK_USAGE);
+  const base = flags.get("base") ?? "main";
+
+  let repo: string;
+  try {
+    repo = resolveRepo(repoFlag, cwd);
+  } catch (error) {
+    throw new TickError(error instanceof Error ? error.message : String(error));
+  }
+
+  const lock = TickLock.open(deps.lockPath ?? resolve(cwd, DEFAULT_TICK_DB));
+  const target = targetName(repo);
+  const holder = deps.holder ?? `tick:${process.pid}`;
+  const stores: Stores = {
+    threads: await openThreads(resolve(cwd, DEFAULT_THREADS_DB)),
+    jobs: Store.open(resolve(cwd, STORE_DB)),
+    ledger: Ledger.open(resolve(cwd, LEDGER_DB)),
+  };
+  try {
+    const token = lock.take(target, holder, DEFAULT_TICK_TTL_MS, now);
+    if (token === null) return { ran: false, actions: [] };
+    try {
+      fetchRemote(repo);
+      const lands = openLands(deps.landPath ?? resolve(cwd, DEFAULT_LAND_DB));
+      try {
+        const view = await buildView({
+          repo,
+          target,
+          base,
+          now,
+          env,
+          ...(deps.main === undefined ? {} : { main: deps.main }),
+          ...(deps.worktrees === undefined ? {} : { worktrees: deps.worktrees }),
+          ...(lands === undefined ? {} : { lands }),
+          ...stores,
+        });
+        const actions = decide(view, now);
+        for (const action of actions) out(actionLine(action));
+        return { ran: true, actions };
+      } finally {
+        lands?.close();
+      }
+    } finally {
+      lock.release(target, token);
+    }
+  } finally {
+    lock.close();
+    stores.ledger.close();
+    stores.jobs.close();
+    stores.threads.close();
+  }
+}
+
+/**
+ * The thread record, loaded where a pass needs it. `src/thread.ts` imports the
+ * weaver, so a pass that read it at load time would close the three-file circle
+ * `weaver` → `tick` → `thread` → `weaver`.
+ */
+async function openThreads(path: string): Promise<ThreadDb> {
+  const { ThreadDb: Open } = await import("./thread.ts");
+  return Open.open(path);
+}
+
+/** The three stores one view is read from. */
+interface Stores {
+  threads: ThreadDb;
+  jobs: Store;
+  ledger: Ledger;
+}
+
+/** The lander's record, read only; the file is made when it is absent. */
+function openLands(path: string): LandDb | undefined {
+  return existsSync(path) ? LandDb.open(path) : undefined;
+}
+
+/* ------------------------------------------------------------------ *
+ * The command line.
+ * ------------------------------------------------------------------ */
+
+export const TICK_USAGE = "usage: loom weaver tick --repo=NAME [--base=main]";
+
+/** `--flag=value` or `--flag value`; `repo` and `base` are the only flags here. */
+function parseFlags(argv: readonly string[]): Map<string, string> {
+  const flags = new Map<string, string>();
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i] ?? "";
+    if (!arg.startsWith("--")) throw new TickError(TICK_USAGE);
+    const eq = arg.indexOf("=");
+    const name = eq === -1 ? arg.slice(2) : arg.slice(2, eq);
+    if (name !== "repo" && name !== "base") throw new TickError(`unknown flag --${name}`);
+    let value: string | undefined;
+    if (eq !== -1) value = arg.slice(eq + 1);
+    else {
+      value = argv[i + 1];
+      i += 1;
+    }
+    if (value === undefined || value === "" || (eq === -1 && value.startsWith("--"))) {
+      throw new TickError(`--${name} needs a value`);
+    }
+    flags.set(name, value);
+  }
+  return flags;
+}
+
+/** `loom weaver tick`: exit 0 for a pass, a held lock, or nothing to do, and 2 on a refusal. */
+export async function tickCommand(argv: readonly string[], deps: TickDeps = {}): Promise<number> {
+  const err = deps.err ?? ((line: string) => console.error(line));
+  try {
+    await tick(argv, deps);
+    return 0;
+  } catch (error) {
+    err(`loom weaver tick: ${error instanceof Error ? error.message : String(error)}`);
+    return 2;
+  }
+}

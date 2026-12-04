@@ -8,6 +8,7 @@ import { issueCommand } from "./issue.ts";
 import { landCommand } from "./land.ts";
 
 import { LocalForge } from "./forge.ts";
+import { tickCommand } from "./tick.ts";
 import { ThreadDb, lanesCommand } from "./thread.ts";
 import { weaverCommand } from "./weaver.ts";
 import { workerCommand } from "./worker.ts";
@@ -64,6 +65,20 @@ if (argv[0] === "worker") {
 if (argv[0] === "land") {
   process.exit(
     landCommand(argv.slice(1), {
+      now: () => Date.now(),
+      out: (line) => console.log(line),
+      err: (line) => console.error(line),
+    }),
+  );
+}
+
+// `weaver tick` is one pass of the timer: it takes the tick lock, fetches the
+// target, builds the view and prints what `decide` returns, and applies nothing
+// yet (`src/tick.ts`). It is not a batch, so it is answered before the weaver's
+// own flags and forge.
+if (argv[0] === "weaver" && argv[1] === "tick") {
+  process.exit(
+    await tickCommand(argv.slice(2), {
       now: () => Date.now(),
       out: (line) => console.log(line),
       err: (line) => console.error(line),

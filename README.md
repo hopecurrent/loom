@@ -114,7 +114,16 @@ landed: the gate will not invent one.
 ./bin/loom cost report       # what the month cost
 ./bin/loom approved --repo=. # the issues the owner approved, read from main
 ./bin/loom lanes             # one line per thread: state, attempts, spend
+./bin/loom weaver tick --repo=app   # one pass: print what the next step is
 ```
+
+`loom weaver tick --repo=NAME` is one pass of a timer, for a deployment where no
+process lives for long. It takes the target's tick lock (a tick that finds the
+lock held exits 0), fetches the target's remote into its clone, builds the view
+from the approved issues, the threads, the jobs and leases, the `main` commit,
+the day's spend and the caps, and prints one line per action the next step
+asks for. It applies none of them yet, so the stores keep their rows across a
+pass.
 
 `var/loom.db` is the store and `var/costs/` the monthly export; both live
 beside the command (`design/runtime.md`). The HTTP door and the MCP door are

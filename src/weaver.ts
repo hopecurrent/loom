@@ -28,6 +28,7 @@ import { checkIssueFile } from "./issue.ts";
 import type { LandResult } from "./land.ts";
 import { DEFAULT_DB as LEDGER_DB, Ledger } from "./ledger.ts";
 import { describeFix, healLand, resolveRepo } from "./runner.ts";
+import { tickCommand } from "./tick.ts";
 import { DEFAULT_DB as STORE_DB, Store } from "./store.ts";
 
 /** Where the weaver record lives, relative to the directory loom runs in. */
@@ -889,7 +890,8 @@ export async function showWeaver(id: string, deps: WeaverDeps = {}): Promise<str
  * ------------------------------------------------------------------ */
 
 export const WEAVER_USAGE = `usage: loom weaver start --issues=a,b,c [--concurrency=N] [--deadline=4h] [--repo=PATH] [--base=main] [--id=ID] [--project=NAME]
-       loom weaver show ID`;
+       loom weaver show ID
+       loom weaver tick --repo=NAME [--base=main]`;
 
 const VALUE_FLAGS = new Set(["issues", "concurrency", "deadline", "repo", "base", "id", "project", "agent"]);
 
@@ -920,11 +922,18 @@ function parseFlags(argv: readonly string[]): { positional: string[]; flags: Map
   return { positional, flags };
 }
 
-/** `loom weaver start|show`. Exit 0 when every issue landed, 1 when not, 2 on a refusal. */
+/**
+ * `loom weaver start|show|tick`. Exit 0 when every issue landed, 1 when not, 2
+ * on a refusal. `tick` is one pass of a timer (`src/tick.ts`), and it exits 0
+ * whether it ran or found the lock held.
+ */
 export async function weaverCommand(argv: readonly string[], deps: WeaverDeps = {}): Promise<number> {
   const out = deps.out ?? ((line: string) => console.log(line));
   const err = deps.err ?? ((line: string) => console.error(line));
   const [verb, ...rest] = argv;
+  // `tick` is one pass of a timer, not a batch: it reads its own two flags and
+  // takes its own lock (`src/tick.ts`).
+  if (verb === "tick") return tickCommand(rest, deps);
   try {
     const { positional, flags } = parseFlags(rest);
     if (verb === "show") {
