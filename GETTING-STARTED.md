@@ -55,6 +55,59 @@ are the ones the checks saw. Without it the land is refused as
 `push-refused`, and nothing moves. The setting lives in the checkout's own
 config, not in the tree, so it is set once per checkout and never committed.
 
+## A timer that calls the tick
+
+A weaver is one long command that polls a batch and exits, so nothing it
+holds survives a crash. Loom instead keeps all state in the stores and runs a
+single pass, `loom weaver tick --repo=NAME`, that a timer outside loom calls.
+One pass reads the state, makes each change that is due, and exits; the next
+pass continues where this one stopped. `deploy/loom-tick.plist` is the
+reference launchd job: one tick a minute, started at load, with the
+deployment's environment file.
+
+The environment file holds the settings a tick needs. It is not in the tree,
+because it names this box's paths. `deploy/agent.sh` says what the agent
+settings mean; the ones a tick reads are:
+
+    SPEC=/path/to/spec          # the spec checkout the checks read
+    LOOM_SPEC_DIR=/path/to/spec # where a run mounts it, read-only
+    LOOM_PROJECT=<name>         # the target repo; also `--repo=`
+    LOOM_DAY_CAP_USD=50         # the most all runs may cost in one UTC day
+    LOOM_RUN_CAP_USD=10         # the most one run may cost
+    LOOM_MODELS_ALLOWED=claude-sonnet-5.5,claude-opus-5
+    LOOM_AGENT_BIN=/opt/loom/agent.sh
+    LOOM_RUN_TIMEOUT_MS=3600000
+
+A tick fetches the clone before it reads `main`, so the clone's fetch setting
+has to name every branch into the clone's own refs, not into a remote-tracking
+ref a worktree will never see:
+
+    git -C /srv/repos/<name>.git config remote.origin.fetch '+refs/heads/*:refs/heads/*'
+
+Without it `base` names a commit the box does not have, and the tick finds no
+thread to open. `deploy/README.md` says the same thing under the bare clone.
+
+Load the job from the checkout, once per login:
+
+    mkdir -p var/log
+    cp deploy/loom-tick.plist ~/Library/LaunchAgents/com.hopecurrent.loom-tick.plist
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.hopecurrent.loom-tick.plist
+    launchctl print gui/$(id -u)/com.hopecurrent.loom-tick   # what the timer sees
+
+It runs once at load and then every 60 seconds, and it appends to `var/log/tick.log`.
+Change the label, the paths and `LOOM_HOME` inside the copy where yours differ.
+Unload it with:
+
+    launchctl bootout gui/$(id -u)/com.hopecurrent.loom-tick
+
+On a server the same pass is one cron line:
+
+    * * * * * set -a; . /srv/loom.env; set +a; cd /srv/loom && ./bin/loom weaver tick --repo="$LOOM_PROJECT" >>/srv/log/tick.log 2>&1
+
+The tick takes a lock per target, so a pass that runs long makes the next one
+exit 0 rather than overlap. Neither the timer nor the tick starts a worker: a
+worker is its own program, `bin/loom-worker`.
+
 ## Not here yet
 
 The runner, the land, and the `.loom/checks` gate come next. `run`, `land`, `pr`,

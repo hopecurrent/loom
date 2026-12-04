@@ -75,6 +75,10 @@ A lane opens, starts and closes with a commit that changes its row
 | 0081 | the fix loop keeps no store of its own | session | waiting | 0067 | — | `plan/issues/0081-the-fix-loop-keeps-no-store.md` |
 | 0082 | the worker queues no fix after a failed run | session | waiting | 0067 | — | `plan/issues/0082-the-worker-queues-no-fix.md` |
 | 0083 | the docs name the tick and the thread record | session | waiting | 0067 | — | `plan/issues/0083-the-docs-name-the-tick.md` |
+| 0084 | a run finds the worker's commit on whatever branch holds it | session | waiting | 0064 | — | `plan/issues/0084-a-run-finds-the-commit-on-any-branch.md` |
+| 0085 | the reference agent script tells the worker to stay on its branch | session | waiting | 0076 | — | `plan/issues/0085-the-agent-script-forbids-a-new-branch.md` |
+| 0086 | a candidate opens a store that main's schema made | session | waiting | 0064 | — | `plan/issues/0086-a-candidate-opens-the-store-main-made.md` |
+| 0087 | the tick removes a landed job's branch from the remote | session | waiting | 0067 | — | `plan/issues/0087-the-tick-removes-a-landed-branch-from-the-remote.md` |
 | docs-workflow | The broker and canonizer model, and the proof bar | session | done | — | main | design/exchange.md |
 | gate-hardening | the issue gate refuses the bypasses three review passes found | session | done | — | main | `plan/issues/0008-issue-gate.md` |
 | bar | the checks are the bar, and the tree meets it with no accepted faults | session | done | — | main | `plan/PROTOCOL.md` |
