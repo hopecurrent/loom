@@ -413,3 +413,26 @@ test("a duplicate size in the front matter is refused", () => {
   assert.equal(report.ok, false);
   assert.match(report.problems.join("\n"), /Size must be S, M, or L/);
 });
+
+test("an issue marked L is refused, and the refusal says to split it", () => {
+  const sections = { ...GOOD, Size: "L" };
+  for (const text of [brief(sections), `---\nsize: L\n---\n\n${brief(sections)}`]) {
+    const report = checkIssue(text);
+    assert.equal(report.ok, false, text);
+    assert.match(report.problems.join("\n"), /split/);
+  }
+});
+
+test("an amended L issue passes, because it is history and does not run", () => {
+  const text = `---\nsize: L\n---\n# Task: x\n\nAmended: 0005-2026-12-03-no-large-issues.md—split into 0070 to 0074; this issue does not run\n\n${brief(
+    { ...GOOD, Size: "L" },
+  )}`;
+  const report = checkIssue(text);
+  assert.equal(report.ok, true, report.problems.join("; "));
+});
+
+test("an issue marked M passes", () => {
+  for (const text of [brief({ ...GOOD, Size: "M" }), `---\nsize: M\n---\n\n${brief(GOOD)}`]) {
+    assert.equal(checkIssue(text).ok, true);
+  }
+});
