@@ -17,7 +17,8 @@ const WORKER = "sk-or-v1-worker0000000000000000000000000000000000000000000000000
 
 function config(overrides: Record<string, unknown> = {}) {
   return {
-    model: "provider/some-model",
+    model: "deepseek/deepseek-v4.1-flash-1017",
+    modelsAllowed: "deepseek/deepseek-v4.1-flash-1017",
     provider: "openrouter",
     auth: { openrouter: { type: "api_key", key: WORKER } },
     ownerKey: OWNER,
@@ -93,7 +94,11 @@ function runCheck(agentDir: string): number {
       `--owner-auth=${ownerAuth}`,
     ], {
       cwd: join(import.meta.dirname, ".."),
-      env: { ...process.env, LOOM_MODEL: "provider/some-model" },
+      env: {
+        ...process.env,
+        LOOM_MODEL: "deepseek/deepseek-v4.1-flash-1017",
+        LOOM_MODELS_ALLOWED: "deepseek/deepseek-v4.1-flash-1017",
+      },
       stdio: "pipe",
     });
     return 0;

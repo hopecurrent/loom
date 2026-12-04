@@ -30,6 +30,31 @@ done
 # A worker names its model. Inheriting the owner's default is the fault this
 # prevents: the run would bill and run as whatever the owner happens to use.
 export LOOM_MODEL="${LOOM_MODEL:-deepseek/deepseek-v4.1-flash-1017}"
+
+# The deployment states which models a worker may run, and the worker passes
+# none of them: an unset list, or a model outside it, refuses the worker before
+# it spends a token.
+allowed_models="${LOOM_MODELS_ALLOWED:-}"
+if [ -z "$allowed_models" ]; then
+  echo "loom-worker: LOOM_MODELS_ALLOWED is required: a comma-separated list of the models a worker may run" >&2
+  exit 2
+fi
+# The model may be named with the provider prefix or without it; the rates table
+# and AGENT_CMD use the bare id.
+model="${LOOM_MODEL:-}"
+model="${model##*/}"
+permitted=0
+IFS=',' read -ra entries <<<"$allowed_models"
+for entry in "${entries[@]}"; do
+  entry="${entry//[[:space:]]/}"
+  entry="${entry##*/}"
+  if [ -n "$entry" ] && [ "$entry" = "$model" ]; then permitted=1; fi
+done
+if [ "$permitted" -eq 0 ]; then
+  echo "loom-worker: LOOM_MODEL=${LOOM_MODEL:-} is not in LOOM_MODELS_ALLOWED=${allowed_models}; not starting" >&2
+  exit 2
+fi
+
 thinking="${LOOM_THINKING:-off}"
 agent_dir="${LOOM_AGENT_DIR:-$root/var/agent}"
 idle_ms="${LOOM_IDLE_MS:-15000}"

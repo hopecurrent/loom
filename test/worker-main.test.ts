@@ -57,6 +57,7 @@ for (const name of [
   "GIT_ALTERNATE_OBJECT_DIRECTORIES",
   "AGENT_CMD",
   "LOOM_MODEL",
+  "LOOM_MODELS_ALLOWED",
   "LOOM_THINKING",
   "LOOM_AGENT_DIR",
   "LOOM_OWNER_AUTH",
@@ -138,6 +139,8 @@ function workerEnv(dir: string, agent: string, extra: NodeJS.ProcessEnv = {}): N
   return {
     ...BASE_ENV,
     AGENT_CMD: agent,
+    // The deployment states the models a worker may run; unset refuses it.
+    LOOM_MODELS_ALLOWED: "deepseek/deepseek-v4.1-flash-1017,deepseek/deepseek-v4-pro",
     LOOM_AGENT_DIR: agentDir,
     LOOM_OWNER_AUTH: ownerAuth,
     ...extra,

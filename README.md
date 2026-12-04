@@ -125,6 +125,21 @@ listed here exist today; `loom pr` and `loom serve` are work still to come, and
 neither is a command yet. `loom` has no `run` verb: a worker is its own program,
 `bin/loom-worker`, which claims one job and runs it.
 
+### Where a worker runs
+
+A worker names its own model and runs only the models the deployment allows.
+`LOOM_MODELS_ALLOWED` is a comma-separated list of model ids, and it is
+required: a worker started without it refuses to start and exits 2. A model
+outside the list is refused, and so is a model with no rate in the rates table
+(`src/prices.ts`), because a model loom cannot price cannot have a cap.
+
+```sh
+LOOM_MODELS_ALLOWED=deepseek/deepseek-v4.1-flash-1017 ./bin/loom-worker
+```
+
+`loom worker check` holds the same two rules, so a deployment can refuse a
+worker before it spends a token.
+
 ## Where to start
 
 - `GETTING-STARTED.md`: install it, run the checks, and drive the broker.

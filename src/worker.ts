@@ -8,18 +8,24 @@
  *  - its auth is an api_key, not an oauth token. pi prefers the agent-dir's
  *    oauth over any env key, so an oauth worker bills the owner's account.
  *  - its key is not the owner's key. Two keys that read the same are one key.
+ *  - its model is one the deployment allows and loom can price. A model
+ *    outside `LOOM_MODELS_ALLOWED`, or one with no rate in the rates table,
+ *    cannot be capped, so it is refused before the first token.
  *
- * A pure function of the four strings below; the command line reads them from
- * disk and prints what it finds. No clock, no IO here.
+ * A pure function of the strings below; the command line reads them from disk
+ * and the environment and prints what it finds. No clock, no IO here.
  */
 
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { MODEL_KINDS, PRICES, PRICES_SOURCE_DATE, resolveRate } from "./prices.ts";
 
 export interface WorkerConfig {
   /** `LOOM_MODEL`, as the deployment passed it. */
   model: string | undefined;
+  /** `LOOM_MODELS_ALLOWED`, as written: comma-separated, or undefined when unset. */
+  modelsAllowed: string | undefined;
   /** The agent-dir's `auth.json`, parsed, or undefined when absent. */
   auth: Record<string, unknown> | undefined;
   /** The provider the auth names, e.g. `openrouter`. */
@@ -32,10 +38,37 @@ export interface WorkerConfig {
 export function workerPreflight(config: WorkerConfig): string[] {
   const problems: string[] = [];
 
-  if (config.model === undefined || config.model.trim() === "") {
+  const allowed = parseModelsAllowed(config.modelsAllowed);
+  if (allowed.length === 0) {
+    problems.push(
+      "LOOM_MODELS_ALLOWED is required: a comma-separated list of the models a worker may run",
+    );
+  }
+
+  const model = config.model?.trim() ?? "";
+  if (model === "") {
     problems.push(
       "LOOM_MODEL is required: a worker does not inherit the owner's model",
     );
+  } else {
+    // The agent leaves out the provider prefix (`deepseek-v4.1-flash-1017`),
+    // and so does the rates table; the list may name either form.
+    const bare = model.includes("/") ? model.slice(model.lastIndexOf("/") + 1) : model;
+    // With no list there is nothing to be outside of; the missing list above is
+    // the problem, and saying both would be one fault twice.
+    if (allowed.length > 0 && !allowed.includes(model) && !allowed.includes(bare)) {
+      problems.push(
+        `model ${model} is not in LOOM_MODELS_ALLOWED (${allowed.join(", ")}): a worker runs only the models the deployment allows`,
+      );
+    }
+    const unpriced = MODEL_KINDS.filter(
+      (kind) => resolveRate(PRICES, kind, bare, PRICES_SOURCE_DATE) === undefined,
+    );
+    if (unpriced.length > 0) {
+      problems.push(
+        `model ${model} has no rate for ${unpriced.join(", ")} in the rates table: a model loom cannot price cannot have a cap`,
+      );
+    }
   }
 
   if (config.auth === undefined) {
@@ -67,6 +100,15 @@ export function workerPreflight(config: WorkerConfig): string[] {
   }
 
   return problems;
+}
+
+/** The ids in `LOOM_MODELS_ALLOWED`, trimmed, with the blank entries dropped. */
+export function parseModelsAllowed(value: string | undefined): string[] {
+  if (value === undefined) return [];
+  return value
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry !== "");
 }
 
 /** Read a JSON file's object, or undefined when it is absent or not an object. */
@@ -133,6 +175,7 @@ export function workerCommand(argv: readonly string[], deps: WorkerDeps): number
   const auth = readObject(join(agentDir, "auth.json"));
   const problems = workerPreflight({
     model: deps.env.LOOM_MODEL,
+    modelsAllowed: deps.env.LOOM_MODELS_ALLOWED,
     auth,
     provider,
     ownerKey: ownerKeyOf(ownerAuth, provider),
@@ -141,6 +184,8 @@ export function workerCommand(argv: readonly string[], deps: WorkerDeps): number
     for (const problem of problems) deps.err(`loom worker check: ${problem}`);
     return 1;
   }
-  deps.out(`worker ok: model ${deps.env.LOOM_MODEL ?? ""}, ${provider} api_key distinct from the owner's`);
+  deps.out(
+    `worker ok: model ${deps.env.LOOM_MODEL ?? ""}, allowed and priced, ${provider} api_key distinct from the owner's`,
+  );
   return 0;
 }
