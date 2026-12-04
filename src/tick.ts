@@ -16,22 +16,24 @@
  *     allowed models from the environment;
  *  4. call `decide` with the view and `now`;
  *  5. print one line per action, and apply `open-thread`, `enqueue`, `cancel`,
- *     `reap`, `park` and `notify`, each in its own transaction, in the order
- *     `decide` returned them.
+ *     `reap`, `park`, `land`, `remove-worktree` and `notify`, each in its own
+ *     transaction, in the order `decide` returned them.
  *
  * The tick decides nothing of its own: every answer is `decide`'s
- * (`src/core/decide.ts`). The only rows it writes are the ones those six
- * actions name — the thread a first pass opens, the job and the thread's move
- * that a later pass queues together, the job a `cancel` takes away, the leases
- * a `reap` takes back, and the thread a `park` stops — so `land` and
- * `remove-worktree` print and change nothing. A `notify` writes no row at all:
- * it hands the action's sentence to `NOTIFY_CMD`, as the weaver does. The clock
- * is an argument, as it is everywhere in the core.
+ * (`src/core/decide.ts`). The only rows it writes are the ones those actions
+ * name — the thread a first pass opens, the job and the thread's move that a
+ * later pass queues together, the job a `cancel` takes away, the leases a
+ * `reap` takes back, and the thread a `park` stops. A `land` moves the thread
+ * to `landed` or back to `ready` with the gate's refusal, and a
+ * `remove-worktree` takes a landed thread's attempts out of the clone. A
+ * `notify` writes no row at all: it hands the action's sentence to
+ * `NOTIFY_CMD`, as the weaver does. The clock is an argument, as it is
+ * everywhere in the core.
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { FrontMatterApproved } from "./approved.ts";
 import type { ApprovedIssue } from "./approved.ts";
@@ -39,10 +41,12 @@ import type { Action, ApprovedView, LandView, Thread, View } from "./core/index.
 import { decide } from "./core/index.ts";
 import { FIX_TASKS_DIR, MAX_FIX_ATTEMPTS, fixTaskText, taskPathFor } from "./fix.ts";
 import type { Failure } from "./fix.ts";
+import { LocalForge } from "./forge.ts";
+import type { Candidate, Forge } from "./forge.ts";
 import { DEFAULT_LAND_DB, LandDb } from "./land.ts";
 import type { LandRecord } from "./land.ts";
 import { DEFAULT_DB as LEDGER_DB, Ledger } from "./ledger.ts";
-import { resolveRepo } from "./runner.ts";
+import { DEFAULT_WORKTREES_DIR, resolveRepo } from "./runner.ts";
 import { DEFAULT_DB as STORE_DB, Store } from "./store.ts";
 import type { ThreadDb } from "./thread.ts";
 import { oneLine, shellQuote } from "./weaver.ts";
@@ -111,6 +115,7 @@ export function commitOf(repo: string, base: string): string | undefined {
   const ran = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${base}^{commit}`], {
     cwd: repo,
     encoding: "utf8",
+    env: gitEnv(),
   });
   return ran.status === 0 ? ran.stdout.trim() : undefined;
 }
@@ -204,6 +209,35 @@ export class TickLock {
 }
 
 /* ------------------------------------------------------------------ *
+ * git.
+ * ------------------------------------------------------------------ */
+
+/**
+ * Variables that point git at a repository. A tick run from inside a hook — the
+ * commit hook, or the gate's own checks — inherits them, and they would send
+ * every command here to the tree the hook is committing rather than to the
+ * clone the tick reads.
+ */
+const REPO_ENV = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_PREFIX",
+  "GIT_COMMON_DIR",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_NAMESPACE",
+  "GIT_QUARANTINE_PATH",
+];
+
+/** The environment a git command here runs with: this one, minus the pointers. */
+function gitEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...source };
+  for (const name of REPO_ENV) delete env[name];
+  return env;
+}
+
+/* ------------------------------------------------------------------ *
  * The fetch.
  * ------------------------------------------------------------------ */
 
@@ -213,7 +247,7 @@ export class TickLock {
  * a target on this desk is the repository itself.
  */
 export function fetchRemote(repo: string): void {
-  const remotes = spawnSync("git", ["remote"], { cwd: repo, encoding: "utf8" });
+  const remotes = spawnSync("git", ["remote"], { cwd: repo, encoding: "utf8", env: gitEnv() });
   if (remotes.status !== 0) {
     throw new TickError(`git remote in ${repo}: ${remotes.stderr.trim()}`);
   }
@@ -221,6 +255,7 @@ export function fetchRemote(repo: string): void {
   const ran = spawnSync("git", ["fetch", "--quiet", "--prune", "--all"], {
     cwd: repo,
     encoding: "utf8",
+    env: gitEnv(),
     timeout: 300_000,
   });
   if (ran.status !== 0) {
@@ -344,6 +379,32 @@ export async function buildView(input: ViewInput): Promise<View> {
 }
 
 /* ------------------------------------------------------------------ *
+ * The candidate.
+ * ------------------------------------------------------------------ */
+
+/**
+ * A thread whose live attempt ended `succeeded` names that attempt's candidate:
+ * the branch and head the result recorded (0064), and the thread is a
+ * `candidate`, which is the only state the gate is offered.
+ *
+ * The run writes the result and nothing else, so the move is the tick's, in one
+ * transaction with its event, before the view is built. A run that ended red
+ * left the thread `running` with no candidate, and nothing is written for it:
+ * what a red attempt means is `decide`'s answer.
+ */
+async function settleCandidates(stores: Stores, now: number): Promise<void> {
+  const jobs = new Map((await stores.jobs.jobs()).map((job) => [job.id, job]));
+  for (const thread of stores.threads.all()) {
+    if (thread.state !== "running" || thread.candidate !== null) continue;
+    const last = thread.attempts.at(-1);
+    const job = last === undefined ? undefined : jobs.get(last);
+    const candidate = job?.candidate ?? null;
+    if (job === undefined || job.state !== "succeeded" || candidate === null) continue;
+    stores.threads.succeed(thread.target, thread.issue, now, candidate);
+  }
+}
+
+/* ------------------------------------------------------------------ *
  * The line.
  * ------------------------------------------------------------------ */
 
@@ -375,8 +436,18 @@ export interface TickDeps {
   landPath?: string;
   /** The commit `base` holds. Default: read from the clone. */
   main?: string;
-  /** The worktrees on disk. */
+  /**
+   * Where a run's worktree lives, relative to `cwd` or absolute. Default:
+   * `var/worktrees`, as the runner names it.
+   */
+  worktreesDir?: string;
+  /**
+   * The worktrees on disk. Default: the directories under `worktreesDir` that
+   * are named after a job.
+   */
   worktrees?: View["worktrees"];
+  /** The forge a `land` goes through. Default: the local one, on this clone. */
+  forge?: Forge;
   /**
    * What decides the pass, in place of `decide`. A caller that hands one in
    * names the actions the pass applies, so a pass can be read with nothing to
@@ -430,8 +501,11 @@ export async function tick(argv: readonly string[], deps: TickDeps = {}): Promis
     if (token === null) return { ran: false, actions: [] };
     try {
       fetchRemote(repo);
-      const lands = openLands(deps.landPath ?? resolve(cwd, DEFAULT_LAND_DB));
+      const landPath = deps.landPath ?? resolve(cwd, DEFAULT_LAND_DB);
+      const lands = openLands(landPath);
       try {
+        const worktreesDir = deps.worktreesDir ?? resolve(cwd, DEFAULT_WORKTREES_DIR);
+        await settleCandidates(stores, now);
         const view = await buildView({
           repo,
           target,
@@ -439,10 +513,15 @@ export async function tick(argv: readonly string[], deps: TickDeps = {}): Promis
           now,
           env,
           ...(deps.main === undefined ? {} : { main: deps.main }),
-          ...(deps.worktrees === undefined ? {} : { worktrees: deps.worktrees }),
+          ...(deps.worktrees === undefined
+            ? { worktrees: worktreesOnDisk(worktreesDir) }
+            : { worktrees: deps.worktrees }),
           ...(lands === undefined ? {} : { lands }),
           ...stores,
         });
+        const forge =
+          deps.forge ??
+          new LocalForge({ cwd, env, now: () => now, db: landPath, holder: `${holder} land` });
         const actions = (deps.decide ?? decide)(view, now);
         for (const action of actions) {
           out(actionLine(action));
@@ -454,6 +533,12 @@ export async function tick(argv: readonly string[], deps: TickDeps = {}): Promis
             cwd,
             threads: stores.threads,
             jobs: stores.jobs,
+            forge,
+            worktreesDir,
+            // Read again here, not from the view: an earlier action in this pass
+            // may have landed a thread, and `decide` offers no land to a thread
+            // it saw still running, but it saw every worktree that was there.
+            worktrees: () => worktreesOnDisk(worktreesDir),
             err,
           });
         }
@@ -510,15 +595,24 @@ export interface ApplyContext {
   cwd: string;
   threads: ThreadDb;
   jobs: Store;
-  /** Where a failed `notify` is written. Default: nothing, as a silent pass. */
+  /** The forge a `land` goes through. A context that names none applies no land. */
+  forge?: Forge;
+  /** Where a landed thread's worktrees live. Default: `var/worktrees` under `cwd`. */
+  worktreesDir?: string;
+  /**
+   * The worktrees on disk, read when a `remove-worktree` runs. A pass applies
+   * its actions in order, so one that lands a thread leaves a worktree a later
+   * removal takes away, and the view the pass decided from was read before it.
+   */
+  worktrees?: () => readonly { job: string; path: string }[];
+  /** Where a failed `notify`, or a refused `remove-worktree`, is written. */
   err?: (line: string) => void;
 }
 
 /**
  * Apply one action `decide` returned, in its own transaction. `open-thread`,
- * `enqueue`, `cancel`, `reap`, `park` and `notify` are the kinds the tick
- * applies; every other kind prints and nothing else, which this answers by
- * doing nothing.
+ * `enqueue`, `cancel`, `reap`, `park`, `land`, `remove-worktree` and `notify`
+ * are the kinds the tick applies.
  *
  * A write the store refuses — a thread that appeared between the view and the
  * write, an attempt the thread's budget or a live job refuses, a job or a lease
@@ -550,12 +644,152 @@ export async function applyAction(action: Action, context: ApplyContext): Promis
     case "park":
       parkThread(action, context);
       return;
+    case "land":
+      await landCandidate(action, context);
+      return;
+    case "remove-worktree":
+      removeWorktree(action, context);
+      return;
     case "notify":
       notifyOwner(action, context);
       return;
     default:
       return;
   }
+}
+
+/**
+ * A `land`: the thread's candidate goes to the gate at the head the run
+ * recorded, and the thread moves by what the gate says.
+ *
+ * A land that happened moves the thread to `landed` with the commit the gate
+ * pushed. A refusal moves it back to `ready` with the gate's reason when the
+ * candidate can settle it (`src/core/decide.ts` reads the same list); any other
+ * refusal leaves the thread a `candidate`, so the next pass asks the gate
+ * again rather than repeating the work.
+ *
+ * A context that names no forge applies no land: the action printed, and the
+ * thread keeps the state it had.
+ */
+async function landCandidate(
+  action: Extract<Action, { kind: "land" }>,
+  context: ApplyContext,
+): Promise<void> {
+  const forge = context.forge;
+  if (forge === undefined) return;
+  const thread = context.threads.get(action.target, action.issue);
+  if (thread === undefined || thread.state !== "candidate" || thread.candidate === null) return;
+  // The head the gate tests is the one the run recorded (0064), not whatever
+  // the branch points at by the time the lander arrives.
+  const candidate: Candidate = {
+    repo: context.repo,
+    branch: thread.candidate.branch,
+    base: context.base,
+  };
+  // The gate reads the branch from the remote, so the candidate is pushed to
+  // it first, as the weaver does (`src/weaver.ts`).
+  try {
+    await forge.submit(candidate);
+  } catch (error) {
+    context.err?.(
+      `loom weaver tick: ${oneLine(`${candidate.branch} was not submitted: ${error instanceof Error ? error.message : String(error)}`)}`,
+    );
+    return;
+  }
+  const outcome = await forge.land(candidate);
+  if (outcome.landed) {
+    const landedCommit =
+      outcome.result?.landed === true ? outcome.result.landedCommit : thread.candidate.head;
+    context.threads.land(action.target, action.issue, context.now, landedCommit);
+    return;
+  }
+  // A refusal the candidate can settle is `decide`'s to answer: it reads the
+  // reason and gives the next attempt. Every other refusal — a lock, a moved
+  // base, a missing branch — leaves the thread the `candidate` it is, and the
+  // next pass asks the gate again rather than repeating the work.
+  const reason = outcome.reason ?? "the gate refused the candidate";
+  if (RETRYABLE_REFUSALS.includes(reason)) {
+    context.threads.retry(action.target, action.issue, context.now, reason);
+  }
+}
+
+/**
+ * The gate's refusals that are the candidate's own account, and so the next
+ * attempt's: red checks and a policy diff. `src/core/decide.ts` reads the same
+ * list to start the next attempt, so the two agree on what a retry is.
+ */
+const RETRYABLE_REFUSALS: readonly string[] = ["checks-failed", "policy"];
+
+/**
+ * A `remove-worktree`: a landed thread's attempts leave the clone. The
+ * worktree goes, and the `job/` branch each attempt committed on goes with it.
+ * The log and the ledger row stay: they are the record of the run, and the
+ * thread is the record of the work.
+ *
+ * The action names one attempt; the removal is the thread's, because a thread
+ * that landed is done with every attempt it made. `decide` offers one action
+ * per worktree it finds, so the second one finds its worktree gone.
+ *
+ * A worktree or a branch that is already gone is nothing to do, so a pass that
+ * died halfway is completed by the next one. A git refusal is a line on the
+ * error stream and the pass goes on; the next pass asks again.
+ */
+function removeWorktree(
+  action: Extract<Action, { kind: "remove-worktree" }>,
+  context: ApplyContext,
+): void {
+  const thread = context.threads.get(action.target, action.issue);
+  if (thread === undefined || thread.attempts.length === 0) return;
+  const dir = context.worktreesDir ?? resolve(context.cwd, DEFAULT_WORKTREES_DIR);
+  // The paths as they are now: the action names the one the view saw.
+  const onDisk = new Map((context.worktrees?.() ?? []).map((found) => [found.job, found.path]));
+  for (const job of thread.attempts) {
+    const path = onDisk.get(job) ?? (job === action.job ? action.path : join(dir, job));
+    const removed = git(context.repo, ["worktree", "remove", "--force", path]);
+    if (removed.status !== 0) {
+      // A worktree git does not know, or one already removed: the directory is
+      // still ours to delete.
+      git(context.repo, ["worktree", "prune"]);
+    }
+    const deleted = git(context.repo, ["branch", "-D", `job/${job}`]);
+    // The branch is there and git refused: a line, and the next pass asks again.
+    const still = git(context.repo, ["rev-parse", "--verify", "--quiet", `refs/heads/job/${job}`]);
+    if (deleted.status !== 0 && still.status === 0) {
+      context.err?.(
+        `loom weaver tick: ${oneLine(`job/${job} was not removed: ${deleted.stderr.trim()}`)}`,
+      );
+    }
+  }
+}
+
+/** One git command in the clone, its output read; never throws for a refusal. */
+function git(
+  cwd: string,
+  args: readonly string[],
+): { status: number; stdout: string; stderr: string } {
+  const ran = spawnSync("git", [...args], { cwd, encoding: "utf8", env: gitEnv() });
+  return {
+    status: ran.status ?? -1,
+    stdout: ran.stdout ?? "",
+    stderr: ran.stderr ?? ran.error?.message ?? "",
+  };
+}
+
+/**
+ * The worktrees on disk: every directory under `dir` that a run made. The
+ * runner names one after the job it runs (`var/worktrees/<id>`), so the
+ * directory's name is the job id, and `decide` reads it as one.
+ *
+ * A directory whose name is not a job of any thread is offered too, and the
+ * thread that names no such job ignores it. Reading the disk is the caller's
+ * job here; the core is given the list.
+ */
+export function worktreesOnDisk(dir: string): { job: string; path: string }[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => ({ job: entry.name, path: join(dir, entry.name) }))
+    .sort((a, b) => (a.job < b.job ? -1 : a.job > b.job ? 1 : 0));
 }
 
 /**
