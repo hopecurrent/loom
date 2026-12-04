@@ -79,6 +79,8 @@ A lane opens, starts and closes with a commit that changes its row
 | 0085 | the reference agent script tells the worker to stay on its branch | session | waiting | 0076 | — | `plan/issues/0085-the-agent-script-forbids-a-new-branch.md` |
 | 0086 | a candidate opens a store that main's schema made | session | waiting | 0064 | — | `plan/issues/0086-a-candidate-opens-the-store-main-made.md` |
 | 0087 | the tick removes a landed job's branch from the remote | session | waiting | 0067 | — | `plan/issues/0087-the-tick-removes-a-landed-branch-from-the-remote.md` |
+| 0088 | remove the home path from the timer file, and load the environment file | session | waiting | — | — | `plan/issues/0088-remove-home-path-from-timer-file.md` |
+| 0089 | replace key-shaped placeholder strings in two tests | session | waiting | — | — | `plan/issues/0089-replace-key-shaped-test-strings.md` |
 | docs-workflow | The broker and canonizer model, and the proof bar | session | done | — | main | design/exchange.md |
 | gate-hardening | the issue gate refuses the bypasses three review passes found | session | done | — | main | `plan/issues/0008-issue-gate.md` |
 | bar | the checks are the bar, and the tree meets it with no accepted faults | session | done | — | main | `plan/PROTOCOL.md` |
