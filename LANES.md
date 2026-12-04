@@ -38,7 +38,7 @@ A lane opens, starts and closes with a commit that changes its row
 | 0036 | the agent runs in a container | session | waiting | 0034, 0035 | — | `plan/issues/0036-the-agent-runs-in-a-container.md` |
 | 0037 | the Amended line passes the prose check | session | open | — | — | `plan/issues/0037-the-amended-line-passes-the-prose-check.md` |
 | 0038 | the land tests clean up after git finishes | session | open | — | — | `plan/issues/0038-the-land-test-cleans-up-after-git.md` |
-| 0039 | the approved port, and its first adapter | session | open | — | — | `plan/issues/0039-the-approved-port.md` |
+| 0039 | the approved port, and its first adapter | session | in progress | — | job/0039 | `plan/issues/0039-the-approved-port.md` |
 | 0040 | the weaver tick, one pass that a timer calls | session | waiting | 0039 | — | `plan/issues/0040-the-weaver-tick.md` |
 | 0041 | a green fix lands | session | waiting | 0040 | — | `plan/issues/0041-a-green-fix-lands.md` |
 | 0042 | spending caps for a run, a day, and the models allowed | session | waiting | 0034 | — | `plan/issues/0042-spending-caps.md` |

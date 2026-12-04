@@ -21,6 +21,7 @@ export const USAGE = `usage: loom <command>
   worker  check [--agent-dir=PATH] [--provider=NAME] [--owner-auth=PATH]
   cost    add|report|export …   (see: loom cost --help)
   issue   check FILE…          (the sections a task file must state)
+  approved --repo=PATH         (the issues the owner approved, read from main)
   version`;
 
 interface Args {

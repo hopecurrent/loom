@@ -77,7 +77,14 @@ Two rules make it safe to trust:
 
 - the checks are read from `main`, so a candidate cannot widen its own acceptance;
 - a landing re-merges and compares the tree, so a green candidate whose base
-  moved is retested rather than landed.
+  moved is retested rather than landed;
+- approval is policy: a diff that adds, removes or changes an `approved:` line
+  under `plan/issues/` is refused, so a run cannot approve its own work.
+
+The owner's approval is the only approval a run needs. An issue counts as
+approved when its front matter, at `main`, holds `approved: YYYY-MM-DD`;
+`loom approved --repo=PATH` prints one line per approved issue. Only a commit
+made outside the gate can approve.
 
 On a forge the same rules are the pull request and its required check; the land
 protocol is in `plan/PROTOCOL.md`. A repository with no `.loom/checks` is never
@@ -95,6 +102,7 @@ landed: the gate will not invent one.
 ./bin/loom leases            # who holds what right now
 ./bin/loom events            # the append-only record
 ./bin/loom cost report       # what the month cost
+./bin/loom approved --repo=. # the issues the owner approved, read from main
 ```
 
 `var/loom.db` is the store and `var/costs/` the monthly export; both live

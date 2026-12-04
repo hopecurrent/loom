@@ -40,13 +40,14 @@ explains the shape and why. `plan/` says what to build next and in what order;
 ./bin/loom-worker [--loop]         # a worker: claim one job and run it
 ./bin/loom land <branch>          # not on this repository while it grows
 ./bin/loom issue check FILE...
+./bin/loom approved --repo=PATH   # the issues the owner approved, read from main
 ./bin/loom weaver start --issues=a,b,c
 ./bin/loom cost report
 ```
 
 `./bin/loom` runs from the checkout, because the PATH does not include it. The
 verbs are `enqueue`, `claim`, `hold`, `done`, `fail`, `cancel`, `reap`, `leases`, `events`,
-`land`, `issue check`, `amendment check`, `weaver`, `worker check`, and `cost`.
+`land`, `issue check`, `amendment check`, `approved`, `weaver`, `worker check`, and `cost`.
 `loom` has no `run` verb: a worker is its own program, `bin/loom-worker`, which
 claims one job and runs it with the runner module. `pr`, `serve`, and the MCP
 door are work still to come, and none is a lane yet.
@@ -93,6 +94,12 @@ when it merges (`work-item-file-in-repo`).
   silent overwrite.
 - **Expiry is inclusive.** At `until` the fleet may already have handed the job
   on. A hold exactly at `until` is too late.
+- **Approval is the owner's, and it lives on `main`.** An issue counts as
+  approved when its front matter holds `approved: YYYY-MM-DD`, read from
+  `main`'s commit and never from the working tree (`src/approved.ts`). The
+  lander refuses, with reason `policy`, a diff that adds, removes or changes an
+  `approved:` line under `plan/issues/`: only a commit made outside the gate
+  approves.
 - **Loom records; it does not judge.** It records that a job succeeded and
   what checks ran. It does not decide the checks or accept a decision.
   Loom runs the gate by running the target repository's own check command.
