@@ -1,218 +1,64 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync, rmSync, existsSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import test from "node:test";
-import type { Job } from "../src/core/index.ts";
-import { DEFAULT_DB, Store } from "../src/store.ts";
-import {
-  Semaphore,
-  WeaverError,
-  classify,
-  parseDuration,
-  sentence,
-  startWeaver,
-} from "../src/weaver.ts";
-import type { WeaverDeps } from "../src/weaver.ts";
+import { formatUsd, oneLine, shellQuote } from "../src/weaver.ts";
 
 /**
- * The weaver enqueues a batch and monitors it. It does not execute: workers
- * claim/hold/done/fail on their own, and the weaver lands what came back green.
- * These tests drive the store the way a worker would, so no agent is spawned.
+ * What is left of the weaver: the money, one line of text, one shell word, and
+ * the file the thread record opens. The batch verbs are gone; `loom weaver
+ * tick` is the only verb, and `src/tick.ts` answers it.
  */
 
-const START = Date.UTC(2026, 11, 3, 10, 0, 0);
+const LOOM = resolve(import.meta.dirname, "..", "bin", "loom");
 
-const BRIEF = `# Task: a fake issue
-
-## Seam
-
-the seam
-
-## What to build
-
-something
-
-## Definition of done
-
-- it works
-
-## Verification
-
-\`./checks\`
-
-## Non-goals
-
-- nothing else
-
-## Surface delta
-
-none
-
-## Size
-
-S
-`;
-
-// A hook runs the checks with git's own variables pointing at the hook's
-// repository. `git init` with `GIT_DIR` set initialises that repository again,
-// and marks it bare, so those variables must not reach the temp repository.
-const GIT_ENV: NodeJS.ProcessEnv = { ...process.env };
-for (const name of [
-  "GIT_DIR",
-  "GIT_WORK_TREE",
-  "GIT_INDEX_FILE",
-  "GIT_PREFIX",
-  "GIT_COMMON_DIR",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-]) {
-  delete GIT_ENV[name];
-}
-
-async function withTemp(fn: (dir: string) => Promise<void>): Promise<void> {
-  const dir = mkdtempSync(join(tmpdir(), "loom-weaver-"));
+/** Run `loom` in a temp directory, so no record of the checkout is touched. */
+function loom(...args: string[]): { status: number | null; stdout: string; stderr: string } {
+  const cwd = mkdtempSync(join(tmpdir(), "loom-weaver-"));
   try {
-    mkdirSync(join(dir, "plan/issues"), { recursive: true });
-    execFileSync("git", ["init", "-q"], { cwd: dir, env: GIT_ENV });
-    await fn(dir);
+    const ran = spawnSync(LOOM, args, { cwd, encoding: "utf8" });
+    return { status: ran.status, stdout: ran.stdout, stderr: ran.stderr };
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(cwd, { recursive: true, force: true });
   }
 }
 
-function issues(dir: string, ...names: string[]): void {
-  for (const name of names) writeFileSync(join(dir, "plan/issues", `${name}.md`), BRIEF);
-}
-
-test("the semaphore holds at most N at once and hands a freed slot on", async () => {
-  const sem = new Semaphore(2);
-  await sem.acquire();
-  await sem.acquire();
-  assert.equal(sem.inFlight, 2);
-  let third = false;
-  const waiting = sem.acquire().then(() => {
-    third = true;
-  });
-  await Promise.resolve();
-  assert.equal(third, false, "a third acquire waits while two are held");
-  sem.release();
-  await waiting;
-  assert.equal(third, true);
-  sem.release();
-  sem.release();
+test("the money is four places, with no float in it", () => {
+  assert.equal(formatUsd(0), "$0.0000");
+  assert.equal(formatUsd(628_782), "$0.6288");
+  assert.equal(formatUsd(12_345_600), "$12.3456");
 });
 
-test("a duration is a whole number and a unit", () => {
-  assert.equal(parseDuration("4h"), 4 * 60 * 60 * 1000);
-  assert.equal(parseDuration("90m"), 90 * 60 * 1000);
-  assert.throws(() => parseDuration("soon"), WeaverError);
+test("a reason is one line, and a long one is cut", () => {
+  assert.equal(oneLine("  a\n b\tc  "), "a b c");
+  const long = "x".repeat(300);
+  const cut = oneLine(long);
+  assert.equal(cut.length, 160);
+  assert.ok(cut.endsWith("…"));
 });
 
-test("the sentence is a function of its input, not of the clock", () => {
-  const weaver = { id: "s1", concurrency: 1, startedAt: START, deadlineAt: null };
-  const verdicts = [
-    { issue: "a", kind: "landed" as const, detail: "" },
-    { issue: "b", kind: "failed" as const, detail: "exit 1" },
-  ] as const;
-  const one = sentence({ weaver, verdicts: [...verdicts], microUsd: 0, at: START, closed: true, meanRunMs: null });
-  const two = sentence({ weaver, verdicts: [...verdicts], microUsd: 0, at: START, closed: true, meanRunMs: null });
-  assert.equal(one, two);
-  assert.match(one, /landed/);
+test("a value becomes one shell word, whatever it holds", () => {
+  assert.equal(shellQuote("a b"), "'a b'");
+  assert.equal(shellQuote("it's"), `'it'\\''s'`);
 });
 
-test("a missing job is a decision; a queued job is pending, then a decision once closing", () => {
-  const record = { issue: "a", jobId: "s1-a", path: "plan/issues/a.md", startedAt: null, endedAt: null, outcome: null, detail: null };
-  assert.equal(classify(record, undefined, false).kind, "decision");
-  const queued = { state: "queued", attempts: 0 } as unknown as Job;
-  assert.equal(classify(record, queued, false).kind, "pending");
-  assert.equal(classify(record, queued, true).kind, "decision");
+test("weaver start has left: the usage is printed and the exit is 2", () => {
+  const ran = loom("weaver", "start");
+  assert.equal(ran.status, 2);
+  assert.match(ran.stderr, /usage: loom weaver tick/);
 });
 
-test("startWeaver refuses a missing issue and writes nothing", async () => {
-  await withTemp(async (dir) => {
-    await assert.rejects(
-      startWeaver(
-        { issues: ["nope"], concurrency: 1, repo: dir },
-        { cwd: dir, now: () => START, out: () => undefined, err: () => undefined },
-      ),
-      /no task file/,
-    );
-    assert.equal(existsSync(join(dir, "var/weaver.db")), false, "a refusal leaves no record");
-  });
+test("weaver show has left the same way", () => {
+  const ran = loom("weaver", "show", "s1");
+  assert.equal(ran.status, 2);
+  assert.match(ran.stderr, /usage: loom weaver tick/);
 });
 
-test("startWeaver enqueues one job per issue and closes when the deadline is already past", async () => {
-  await withTemp(async (dir) => {
-    issues(dir, "a", "b");
-    const closed = await startWeaver(
-      { issues: ["a", "b"], concurrency: 2, repo: dir, base: "main", id: "s1", deadlineMs: 0 },
-      {
-        cwd: dir,
-        now: () => START,
-        out: () => undefined,
-        err: () => undefined,
-        sleep: async () => undefined,
-      },
-    );
-    assert.equal(closed.closed, true);
-    const store = Store.open(join(dir, DEFAULT_DB));
-    try {
-      const a = await store.job("s1-a");
-      const b = await store.job("s1-b");
-      assert.ok(a !== undefined && b !== undefined, "both jobs are in the store");
-      assert.equal(a?.repo, dir);
-    } finally {
-      store.close();
-    }
-  });
-});
-
-test("startWeaver monitors: a job finished green is landed and the sentence says so", async () => {
-  await withTemp(async (dir) => {
-    issues(dir, "a");
-    // The worker: on the first poll, claim the job and report it succeeded.
-    const clock = { at: START };
-    let claimed = false;
-    const sleep = async (): Promise<void> => {
-      if (claimed) return;
-      claimed = true;
-      const store = Store.open(join(dir, DEFAULT_DB));
-      try {
-        const lease = await store.claim("w", 120_000, clock.at);
-        if (lease !== null) await store.finish(lease.jobId, lease.fence, "succeeded", clock.at, {
-          branch: `job/${lease.jobId}`,
-          head: "a".repeat(40),
-        });
-      } finally {
-        store.close();
-      }
-    };
-    const landCalls: string[] = [];
-    const deps: WeaverDeps = {
-      cwd: dir,
-      now: () => clock.at,
-      out: () => undefined,
-      err: () => undefined,
-      sleep,
-      pollMs: 1,
-      forge: {
-        submit: async () => undefined,
-        remove: async () => undefined,
-        land: async (candidate) => {
-          landCalls.push(candidate.branch);
-          return { landed: true, branch: candidate.branch };
-        },
-      },
-    };
-    const closed = await startWeaver(
-      { issues: ["a"], concurrency: 1, repo: dir, base: "main", id: "s1", deadlineMs: 60_000 },
-      deps,
-    );
-    assert.equal(closed.clean, true, closed.sentence);
-    assert.equal(landCalls.length, 1, "the green branch was landed once");
-    assert.match(closed.sentence, /landed/);
-  });
+test("weaver tick is still answered, and a missing --repo is a refusal", () => {
+  const ran = loom("weaver", "tick");
+  assert.equal(ran.status, 2);
+  assert.match(ran.stderr, /usage: loom weaver tick/);
 });

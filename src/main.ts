@@ -7,10 +7,8 @@ import { costCommand } from "./cost.ts";
 import { issueCommand } from "./issue.ts";
 import { landCommand } from "./land.ts";
 
-import { LocalForge } from "./forge.ts";
-import { tickCommand } from "./tick.ts";
+import { TICK_USAGE, tickCommand } from "./tick.ts";
 import { ThreadDb, lanesCommand } from "./thread.ts";
-import { weaverCommand } from "./weaver.ts";
 import { workerCommand } from "./worker.ts";
 import { DEFAULT_DB, Store } from "./store.ts";
 
@@ -73,28 +71,19 @@ if (argv[0] === "land") {
 }
 
 // `weaver tick` is one pass of the timer: it takes the tick lock, fetches the
-// target, builds the view and prints what `decide` returns, and applies nothing
-// yet (`src/tick.ts`). It is not a batch, so it is answered before the weaver's
-// own flags and forge.
-if (argv[0] === "weaver" && argv[1] === "tick") {
+// target, builds the view, prints what `decide` returns, and applies the
+// actions (`src/tick.ts`). No other `weaver` verb is left: a bare `weaver`, or
+// one this file does not know, is a usage error.
+if (argv[0] === "weaver") {
+  if (argv[1] !== "tick") {
+    console.error(TICK_USAGE);
+    process.exit(2);
+  }
   process.exit(
     await tickCommand(argv.slice(2), {
       now: () => Date.now(),
       out: (line) => console.log(line),
       err: (line) => console.error(line),
-    }),
-  );
-}
-
-// `weaver` enqueues a batch, monitors it, and says one sentence.
-// Workers execute independently via claim/hold/done/fail; weaver only watches.
-if (argv[0] === "weaver") {
-  const now = (): number => Date.now();
-  const cwd = process.cwd();
-  process.exit(
-    await weaverCommand(argv.slice(1), {
-      now,
-      forge: new LocalForge({ cwd, env: process.env, now }),
     }),
   );
 }

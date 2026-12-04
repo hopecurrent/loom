@@ -19,7 +19,7 @@ export const USAGE = `usage: loom <command>
   reap
   leases
   events  [--after=N]
-  weaver  start --issues=a,b,c [--concurrency=N] [--deadline=4h] | show ID
+  weaver  tick --repo=NAME [--base=main]
   worker  check [--agent-dir=PATH] [--provider=NAME] [--owner-auth=PATH]
   worker  day [--db=PATH]      (the day's spend against LOOM_DAY_CAP_USD)
   cost    add|report|export …   (see: loom cost --help)
