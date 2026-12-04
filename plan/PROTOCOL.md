@@ -132,7 +132,12 @@ Every file in `plan/issues/` has five `##` headings, and the issue gate
 - **Verification.** The command or file that proves it, not "tests pass";
 - **Non-goals.** What this task must not do, so it does not sprawl;
 - **Surface delta.** Files added or changed, so two tasks do not collide;
-- **Size.** S, M, or L.
+- **Size.** `S` or `M`.
+
+An issue holds one behaviour and the test that holds it. A size of `L` is refused:
+`L` means split, so each piece is one work item and lands green alone. An issue
+that names an amendment in its first twelve lines is history and does not run, so
+its size is not a claim about a run and the gate lets it through.
 
 A task that cannot fill those in is not ready, and the gate says so.
 

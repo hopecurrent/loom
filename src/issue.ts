@@ -5,7 +5,8 @@
  *
  * Every task file states a Definition of done, a Verification, Non-goals and a
  * Surface delta and Size. A file that states one and not the rest is refused,
- * and every missing section is named.
+ * and every missing section is named. A size of `L` is refused too: the issue
+ * is split, unless it names an amendment, which means it does not run.
  */
 
 import { existsSync, globSync, readFileSync } from "node:fs";
@@ -206,6 +207,21 @@ function sizeKeys(markdown: string): string[] {
   return (frontMatter(markdown) ?? []).filter((line) => /^size:/.test(line));
 }
 
+/**
+ * The issue's first lines, front matter included. An `Amended:` line lives
+ * here, where a reader already stands, and `plan/AMENDMENTS.md` puts it among
+ * the first twelve.
+ */
+const AMENDED_LINES = 12;
+
+/** Does the issue name an amendment in its first twelve lines? */
+function namesAmendment(markdown: string): boolean {
+  return markdown
+    .split(/\r?\n/)
+    .slice(0, AMENDED_LINES)
+    .some((line) => /^\s*Amended:\s*\d{4}-\d{4}-\d{2}-\d{2}-\S*\.md/.test(line));
+}
+
 /** Normalise a verification body so `tests pass`, `The tests pass.` match. */
 function verificationWords(body: string): string {
   return visible(body)
@@ -360,8 +376,11 @@ export function parseIssue(markdown: string): IssueReport {
     .filter((line) => line !== "");
   const sizeClean = sizeValue !== undefined && /^[SML]$/.test(sizeValue) && middle.length === 0;
   const keys = sizeKeys(markdown);
-  const frontSize = keys.length === 1 && /^size:[ \t]*[SML][ \t]*$/.test(keys[0] ?? "");
+  const frontLine = keys[0] ?? "";
+  const frontSize = keys.length === 1 && /^size:[ \t]*[SML][ \t]*$/.test(frontLine);
   const hasSize = sizeClean || frontSize;
+  // The size itself, from whichever place stated it.
+  const size = sizeClean ? sizeValue : frontSize ? frontLine.slice("size:".length).trim() : undefined;
   let fifthOk = true;
   if (sizeValue !== undefined && !sizeClean) {
     problems.push("Size must be S, M, or L");
@@ -378,6 +397,14 @@ export function parseIssue(markdown: string): IssueReport {
   if (!hasSize && !problems.some((problem) => problem.startsWith("Size"))) {
     missing.push("Size");
     problems.push("missing Size");
+  }
+  // A large issue spent $0.49 and landed no commit; the small ones cost under
+  // $0.03 and landed. So an issue is S or M, and L is split. An issue that
+  // names an amendment is history and does not run, so its size is not a claim
+  // about a run.
+  if (size === "L" && !namesAmendment(markdown)) {
+    problems.push("Size L is too large; split the issue into S or M issues");
+    fifthOk = false;
   }
 
   const ok = missing.length === 0 && invalid.length === 0 && fifthOk;
