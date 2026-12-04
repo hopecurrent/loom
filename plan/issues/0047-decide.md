@@ -5,10 +5,11 @@ budget: 3
 touches: [src/core/decide.ts, test/decide.test.ts, DESIGN.md]
 brief: plan/issues/0047-decide.md
 resolves: [runtime-unattended-run-conditions]
-approved: 2026-12-03
 size: L
 ---
 # One pure function reads the signals and decides
+
+Amended: 0005-2026-12-03-no-large-issues.md—split into 0056 to 0061; this issue does not run
 
 Accepted by the owner, 2026-12-03. Written by the principal.
 

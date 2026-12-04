@@ -5,10 +5,11 @@ budget: 3
 touches: [src/weaver.ts, src/tick.ts, src/fix.ts, src/main.ts, test/tick.test.ts, test/fix.test.ts, test/weaver.test.ts, README.md, AGENTS.md, DESIGN.md, GETTING-STARTED.md, plan/PROTOCOL.md]
 brief: plan/issues/0048-the-tick.md
 resolves: [LEASE-reap, GATE-serial, ISO-cleanup]
-approved: 2026-12-03
 size: L
 ---
 # The tick applies what decide returns
+
+Amended: 0005-2026-12-03-no-large-issues.md—split into 0065 to 0069; this issue does not run
 
 Accepted by the owner, 2026-12-03. Written by the principal.
 

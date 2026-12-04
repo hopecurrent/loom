@@ -34,17 +34,36 @@ A lane opens, starts and closes with a commit that changes its row
 | 0029 | the ledger meets the bill: a month's estimate beside the provider's statement | session | open | — | — | `plan/issues/0029-the-ledger-meets-the-bill.md` |
 | 0033 | the worker claims one job and runs it with the runner module; `loom` has no `run` verb | session | done | — | main | `plan/issues/0033-the-worker-claims-and-runs.md` |
 | 0034 | cancel a job, and stop the run that holds it | session | done | — | main | `plan/issues/0034-cancel-a-job.md` |
-| 0035 | loom keeps its state outside the source tree | session | waiting | 0042 | — | `plan/issues/0035-state-outside-the-tree.md` |
-| 0036 | the agent runs in a container | session | waiting | 0034, 0035 | — | `plan/issues/0036-the-agent-runs-in-a-container.md` |
+| 0035 | loom keeps its state outside the source tree | session | waiting | 0053 | — | `plan/issues/0035-state-outside-the-tree.md` |
 | 0037 | the Amended line passes the prose check | session | done | — | main | `plan/issues/0037-the-amended-line-passes-the-prose-check.md` |
 | 0038 | the land tests clean up after git finishes | session | open | — | — | `plan/issues/0038-the-land-test-cleans-up-after-git.md` |
 | 0039 | the approved port, and its first adapter | session | done | — | main | `plan/issues/0039-the-approved-port.md` |
-| 0042 | spending caps for a run, a day, and the models allowed | session | waiting | 0034 | — | `plan/issues/0042-spending-caps.md` |
 | 0043 | loom lands loom | session | done | — | main | `plan/issues/0043-loom-lands-loom.md` |
 | 0046 | the thread record: one row per approved issue | session | done | — | main | `plan/issues/0046-the-thread-record.md` |
-| 0047 | one pure function reads the signals and decides | session | open | — | — | `plan/issues/0047-decide.md` |
-| 0048 | the tick applies what decide returns | session | waiting | 0047, 0049 | — | `plan/issues/0048-the-tick.md` |
-| 0049 | the job names its input and its model, and a result names its candidate | session | waiting | 0042 | — | `plan/issues/0049-the-job-names-its-input.md` |
+| 0050 | a worker runs only an allowed model | session | open | — | — | `plan/issues/0050-the-allowed-models.md` |
+| 0051 | a worker claims nothing after the day's cap | session | waiting | 0050 | — | `plan/issues/0051-the-day-cap.md` |
+| 0052 | a stopped run still records what it spent | session | waiting | 0051 | — | `plan/issues/0052-a-stopped-run-records-its-spend.md` |
+| 0053 | a run stops when it passes its cap | session | waiting | 0052 | — | `plan/issues/0053-the-run-cap.md` |
+| 0054 | the issue check refuses a large issue | session | open | — | — | `plan/issues/0054-the-issue-check-refuses-a-large-issue.md` |
+| 0056 | decide takes a view and returns actions | session | open | — | — | `plan/issues/0056-decide-the-view-and-the-actions.md` |
+| 0057 | decide opens a thread and starts it when its blockers land | session | waiting | 0056 | — | `plan/issues/0057-decide-intent-and-value.md` |
+| 0058 | decide parks at the budget and starts no run at the day's cap | session | waiting | 0057 | — | `plan/issues/0058-decide-budget-and-cost.md` |
+| 0059 | decide reaps a dead lease and parks a run that cannot work | session | waiting | 0058 | — | `plan/issues/0059-decide-liveness-and-runner.md` |
+| 0060 | decide retries a refused land and parks a green run with no candidate | session | waiting | 0059 | — | `plan/issues/0060-decide-gate-canon-and-evidence.md` |
+| 0061 | decide lands the oldest candidate and cleans up after it | session | waiting | 0060 | — | `plan/issues/0061-decide-done-and-owner.md` |
+| 0062 | the job names its input commit | session | waiting | 0053 | — | `plan/issues/0062-the-job-names-its-input-commit.md` |
+| 0063 | the job names its model | session | waiting | 0062 | — | `plan/issues/0063-the-job-names-its-model.md` |
+| 0064 | a green result names its branch and head | session | waiting | 0063 | — | `plan/issues/0064-a-result-names-its-candidate.md` |
+| 0065 | the tick builds the view and prints what decide returns | session | waiting | 0061, 0064 | — | `plan/issues/0065-the-tick-reads-and-prints.md` |
+| 0066 | the tick applies the actions that touch the queue | session | waiting | 0065 | — | `plan/issues/0066-the-tick-applies-the-queue-actions.md` |
+| 0067 | the tick lands a candidate and removes its worktree | session | waiting | 0066 | — | `plan/issues/0067-the-tick-lands.md` |
+| 0068 | the batch weaver and the fix store leave | session | waiting | 0067 | — | `plan/issues/0068-the-old-weaver-leaves.md` |
+| 0069 | the docs show the timer that calls the tick | session | waiting | 0067 | — | `plan/issues/0069-the-timer.md` |
+| 0070 | the worker image holds Node, git, and pi | session | waiting | 0035 | — | `plan/issues/0070-the-worker-image.md` |
+| 0071 | the agent script starts a container with five mounts | session | waiting | 0070 | — | `plan/issues/0071-the-agent-script-starts-a-container.md` |
+| 0072 | the container runs the pinned image and a short environment | session | waiting | 0071 | — | `plan/issues/0072-the-container-runs-a-pinned-image.md` |
+| 0073 | a stop stops the container | session | waiting | 0072 | — | `plan/issues/0073-a-stop-stops-the-container.md` |
+| 0074 | one real run in a container, and the docs for it | session | waiting | 0073 | — | `plan/issues/0074-one-real-run-in-a-container.md` |
 | 0014 | where a session works: a worktree, and a hook that refuses the primary one | session | done | none | main | `plan/issues/0014-where-a-session-works.md` |
 | 0015 | the bar survives the desk: a lane row closes when its branch merges, and a run's work dir stays out of both | session | done | — | main | `plan/issues/0015-the-bar-survives-the-desk.md` |
 | docs-workflow | The broker and canonizer model, and the proof bar | session | done | — | main | design/exchange.md |

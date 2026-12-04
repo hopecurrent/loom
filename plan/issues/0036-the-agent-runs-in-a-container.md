@@ -9,6 +9,8 @@ size: L
 ---
 # The agent runs in a container
 
+Amended: 0005-2026-12-03-no-large-issues.md—split into 0070 to 0074; this issue does not run
+
 Accepted by the owner, 2026-12-03. Written by the principal.
 
 Today the deployment's agent script runs pi on the desk under `sandbox-exec`.

@@ -5,10 +5,11 @@ budget: 2
 touches: [src/core/states.ts, src/store.ts, src/cli.ts, src/runner.ts, src/worker.ts, bin/loom-worker, test/store.test.ts, test/runner.test.ts, test/worker-main.test.ts, specs/01-jobs.md, README.md]
 brief: plan/issues/0049-the-job-names-its-input.md
 resolves: [GATE-branch, runtime-config-from-environment]
-approved: 2026-12-03
 size: M
 ---
 # The job names its input and its model, and a result names its candidate
+
+Amended: 0005-2026-12-03-no-large-issues.md—split into 0062 to 0064; this issue does not run
 
 Accepted by the owner, 2026-12-03. Written by the principal.
 

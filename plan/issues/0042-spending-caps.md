@@ -9,6 +9,8 @@ size: M
 ---
 # Spending caps for a run, a day, and the models allowed
 
+Amended: 0005-2026-12-03-no-large-issues.md—split into 0050 to 0053; this issue does not run
+
 Accepted by the owner, 2026-12-03. Written by the principal.
 
 Loom records what a run cost and stops nothing. On 3 Dec a worker ran with the
