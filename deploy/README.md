@@ -64,10 +64,40 @@ Put the environment in `sccache.env`; systemd and the container both read it.
 Do not put `SCCACHE_DIR` on a shared volume between workers. The bucket is the
 shared thing; the local directory is per worker.
 
+## The worker image
+
+The image holds the runtime a run needs: Node 24, git, and pi at the version
+`deploy/worker.Dockerfile` pins. It holds no extensions and no MCP
+configuration, and it copies nothing from the desk. The base is pinned by
+digest, so the same Dockerfile builds the same runtime tomorrow; a tag is not a
+version, because the tag moves when its makers publish.
+
+Build it from the checkout:
+
+```sh
+docker build -f deploy/worker.Dockerfile -t loom-worker .
+```
+
+The pi version is the file's `ARG PI_VERSION`; bump it there, in its own
+commit, and build again. The base's digest is the `@sha256:` in the file's
+`FROM` line; bump that the same way when the base needs a fix.
+
+Read the digest of what you built and record it where the deployment keeps its
+pins:
+
+```sh
+docker image inspect --format '{{index .RepoDigests 0}}' loom-worker
+# loom-worker@sha256:…
+```
+
+A digest names one image, not one tag: the deployment runs the image by
+digest, so a rebuild under the same tag does not slip into a run. Record the
+digest beside the commit that built the Dockerfile, and change both together.
+
 ## Workers
 
 ```sh
-docker build -f worker.Dockerfile -t loom-worker .
+docker build -f deploy/worker.Dockerfile -t loom-worker .
 docker run --rm --network host \
   --cpus 4 --memory 16g \
   -v /srv:/srv -v /var/lib/loom:/var/lib/loom:ro \
