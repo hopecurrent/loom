@@ -46,6 +46,25 @@ systemctl enable --now loom loom-reap.timer
 The reaper is not optional. Without it a dead worker's job stays `leased`
 forever and the queue drains to a stop while looking healthy.
 
+## Timer
+
+The TypeScript weaver is one command per pass, `loom weaver tick --repo=NAME`,
+and a timer outside loom calls it. `deploy/loom-tick.plist` is the reference
+launchd job on the desk: one tick a minute, started at load, with
+`var/loom.env` as its environment file. It sets `LOOM_HOME` and
+`LOOM_PROJECT`, and it runs `$LOOM_HOME/bin/loom weaver tick --repo=$LOOM_PROJECT`.
+The environment file holds `SPEC`, `LOOM_SPEC_DIR`, the caps
+(`LOOM_DAY_CAP_USD`, `LOOM_RUN_CAP_USD`), the allowed models
+(`LOOM_MODELS_ALLOWED`), the agent command (`LOOM_AGENT_BIN`) and the clone's
+paths; `GETTING-STARTED.md` lists them and shows how to load the job.
+
+On a server the same pass is one cron line, and no unit of ours:
+
+    * * * * * set -a; . /srv/loom.env; set +a; cd /srv/loom && ./bin/loom weaver tick --repo="$LOOM_PROJECT" >>/srv/log/tick.log 2>&1
+
+The tick takes a lock per target and exits 0 when it is held, so a busy tick
+is skipped rather than overlapping the next. The timer never starts a worker.
+
 ## Bare clone
 
 ```sh
