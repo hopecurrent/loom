@@ -22,6 +22,22 @@ The broker works today. Drive a job by hand:
 
 The store is `var/loom.db`, created in the checkout.
 
+## An agent script
+
+Loom never learns what the agent is. A worker runs one command and reads the
+result, and that command is the deployment's: it starts the harness, feeds it
+the brief, and reports what the run cost to `$LOOM_USAGE_FILE`, one JSON line
+per reply. `deploy/agent.sh` is the reference script. Copy it and change the
+part that is yours:
+
+    cp deploy/agent.sh /opt/loom/agent.sh
+
+It runs whatever `LOOM_AGENT_BIN` names, reads that agent's output one line at
+a time, and appends each reply's usage line the moment the reply arrives. The
+line is on disk before the next one is read, so a run that is stopped mid-way
+still says what it spent. A script that writes the usage only after the agent
+has ended by itself says a stopped run cost nothing.
+
 ## A checkout the lander pushes to
 
 `loom land` merges `main` into a branch, runs the checks, and pushes the
