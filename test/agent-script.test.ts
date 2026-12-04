@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
-// The reference agent script reports each reply as it arrives.
+// The reference agent script: what it tells the worker, and what it reports.
+//
+// It hands the agent one prompt on stdin, and that prompt says to stay on the
+// worktree's branch before it says anything the brief says. A worker that read
+// only "commit on the current branch" made a branch of its own on 4 Dec, so the
+// sentence is forbidding rather than reminding.
 //
 // The defect this covers: the deployment's agent used to write its usage lines
 // once, after the agent had ended by itself, so a run that was stopped said it
@@ -141,5 +146,53 @@ test("no agent named is a named refusal, not a run that costs nothing", async ()
   });
   assert.equal(code, 2);
   assert.match(err, /LOOM_AGENT_BIN is required/);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("the prompt forbids a branch, and says so before the brief", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "loom-agent-script-"));
+  const log = join(dir, "run.log");
+  const promptFile = join(dir, "prompt.txt");
+  const usage = join(dir, "usage.jsonl");
+  writeFileSync(usage, "");
+  mkdirSync(join(dir, "tree"), { recursive: true });
+  writeFileSync(join(dir, "TASK.md"), "MARKER OF THE BRIEF\n");
+
+  // A fake agent: it prints what it was handed on stdin and exits, so the test
+  // reads the prompt from the file a stopped run would never leave behind.
+  const fake = join(dir, "fake-agent.sh");
+  writeFileSync(
+    fake,
+    ["#!/bin/sh", `cat > ${JSON.stringify(promptFile)}`, ""].join("\n"),
+    { encoding: "utf8" },
+  );
+  chmodSync(fake, 0o755);
+
+  const ran = spawn(join(script), [join(dir, "tree"), join(dir, "TASK.md"), log], {
+    cwd: dir,
+    env: { ...process.env, LOOM_AGENT_BIN: fake, LOOM_USAGE_FILE: usage },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  let noise = "";
+  ran.stdout.on("data", (chunk: Buffer) => {
+    noise += chunk.toString("utf8");
+  });
+  ran.stderr.on("data", (chunk: Buffer) => {
+    noise += chunk.toString("utf8");
+  });
+  const code = await new Promise<number | null>((settle) => {
+    ran.once("exit", (status) => {
+      settle(status);
+    });
+  });
+  assert.equal(code, 0, `the script ended ${String(code)}: ${noise}`);
+
+  const prompt = readFileSync(promptFile, "utf8");
+  const sentence = prompt.indexOf("Do not make a branch, and do not switch to another one");
+  assert.notEqual(sentence, -1, `the prompt does not forbid a branch: ${JSON.stringify(prompt)}`);
+  // Before the brief's text: the first thing read is the rule about the branch.
+  const brief = prompt.indexOf("MARKER OF THE BRIEF");
+  assert.notEqual(brief, -1, `the prompt does not carry the brief: ${JSON.stringify(prompt)}`);
+  assert.ok(sentence < brief, `the brief comes first: ${JSON.stringify(prompt)}`);
   rmSync(dir, { recursive: true, force: true });
 });
