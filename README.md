@@ -114,7 +114,7 @@ landed: the gate will not invent one.
 ./bin/loom cost report       # what the month cost
 ./bin/loom approved --repo=. # the issues the owner approved, read from main
 ./bin/loom lanes             # one line per thread: state, attempts, spend
-./bin/loom weaver tick --repo=app   # one pass: print what the next step is
+./bin/loom weaver tick --repo=app   # one pass: print and apply the next step
 ```
 
 `loom weaver tick --repo=NAME` is one pass of a timer, for a deployment where no
@@ -122,8 +122,15 @@ process lives for long. It takes the target's tick lock (a tick that finds the
 lock held exits 0), fetches the target's remote into its clone, builds the view
 from the approved issues, the threads, the jobs and leases, the `main` commit,
 the day's spend and the caps, and prints one line per action the next step
-asks for. It applies none of them yet, so the stores keep their rows across a
-pass.
+asks for. Each action is its own transaction, and the thread record is what it
+writes. There is no batch weaver and no fix loop store left; the tick is the
+whole loop.
+
+A thread is one approved issue on one target, in one of six states, and
+`var/weaver.db` is its record: one row per target and issue, with a
+`thread_events` log beside it. A worker's failure is not a job another pass
+queues; it is the thread's next attempt, taken by the tick when the view says
+so.
 
 `var/loom.db` is the store and `var/costs/` the monthly export; both live
 beside the command (`design/runtime.md`). The HTTP door and the MCP door are

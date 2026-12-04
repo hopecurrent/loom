@@ -14,7 +14,8 @@ Goals:
 - a land merges `main` into a branch and runs the repository's own checks on the
   merged tree;
 - every run writes a cost row;
-- a red run or a red land becomes one new task, twice at most.
+- a red run or a red land is still a thread that has not landed: the next tick
+  queues its next attempt, up to the thread's budget of attempts.
 
 ## Constraints
 
@@ -29,8 +30,8 @@ Goals:
 Outside Loom sit the owner's terminal, a git remote, the agent command, and
 the spec checkout at `spec/`.
 
-Inside Loom live the core, the store, the runner, the lander, the session, the
-fix loop, and the command line.
+Inside Loom live the core, the store, the runner, the lander, the thread record,
+the tick, and the command line.
 
 ## Solution strategy
 
@@ -44,8 +45,8 @@ never asks where a value came from.
 | store | custody and the event log | one writer and one transaction |
 | runner | one job in one worktree | child process in its own group |
 | land | merge, test, push | one lock and one candidate |
-| session | a batch under a limit | semaphore |
-| fix | a red run to a new task | idempotent task with a cap |
+| thread | one approved issue on one target, from approval to `main` | a pure transition and one transaction |
+| tick | one pass of the timer: the view, `decide`, the actions | one lock, one action per transaction |
 | command line | the only door today | thin adapter |
 
 ### Threat model
@@ -85,10 +86,14 @@ that can push `main` from a worker.
 1. `loom enqueue` writes a queued job.
 2. A worker, `bin/loom-worker`, claims the job, and the claim advances the fence.
 3. The runner creates a worktree, runs `AGENT_CMD`, and writes a log.
-4. A success leaves branch `job/<id>`. A failure becomes a fix task.
+4. A success leaves branch `job/<id>`. A failure is the thread's next attempt,
+   queued by the tick and never by the run that failed.
 5. `loom land` merges `main` into the branch and runs `.loom/checks` from `main`.
 6. A green tree pushes to `main`. A red tree pushes nothing and records the
    failing check.
+7. A timer calls `loom weaver tick --repo=NAME`, which reads the view, calls
+   `decide`, and applies the actions in one pass: a thread opened, a job queued,
+   a lease reaped, a thread parked, a candidate landed or removed.
 
 ### The decision
 
@@ -106,6 +111,14 @@ Today it returns none. The signals (0057 to 0061) are added one branch each.
 The tick makes no decision of its own. It reads the stores into a view, calls
 `decide`, applies each action in its own transaction, and prints what it did;
 anything an action needs decided is decided here, where a test can call it.
+
+There is no process that lives for a batch. `loom weaver tick` is the whole of
+the loop: a timer outside loom calls it once, and that call takes the target's
+tick lock, builds the view, decides, applies, and exits. The thread record
+(`var/weaver.db`: one row per target and issue, with its `thread_events` log)
+is the only state the loop keeps besides the jobs, the leases and the ledger.
+The batch weaver's verbs and the fix loop's own store are gone; a red run is a
+thread that has not landed, not a job a failing run queued.
 
 ## Deployment view
 
@@ -140,7 +153,7 @@ adapter and nothing else.
 | --- | --- | --- |
 | a stale write changes nothing | security | `test/store.test.ts` |
 | exactly one lander wins the lock | reliability | `test/land.test.ts` |
-| no more than N runs at once | performance efficiency | `test/session.test.ts` |
+| a thread moves only by a legal transition | functional suitability | `test/thread.test.ts` |
 | expiry is inclusive at `until` | functional suitability | `test/core.test.ts` |
 | the brief gate refuses an incomplete file | maintainability | `test/issue.test.ts` |
 | the public remote receives no secret | security | `.githooks/pre-push`, push protection |

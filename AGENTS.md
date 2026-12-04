@@ -42,7 +42,7 @@ explains the shape and why. `plan/` says what to build next and in what order;
 ./bin/loom land <branch>          # the gate: read main, test the merge, push it
 ./bin/loom issue check FILE...
 ./bin/loom approved --repo=PATH   # the issues the owner approved, read from main
-./bin/loom weaver start --issues=a,b,c
+./bin/loom weaver tick --repo=NAME   # one pass of the timer: print and apply the step
 ./bin/loom cost report
 ./bin/loom lanes [--repo=NAME]    # one line per thread
 ```
@@ -56,7 +56,16 @@ claims one job and runs it with the runner module. `pr`, `serve`, and the MCP
 door are work still to come, and none is a lane yet.
 
 The HTTP door and the MCP door are work still to come, and neither is a lane yet;
-today the command line is the only door. `crates/` holds the Rust the TypeScript is ported from and is not in
+today the command line is the only door.
+
+The tick is the whole of the work's loop: `loom weaver tick --repo=NAME` is one
+pass that a timer outside loom calls. It takes the target's tick lock, fetches
+the remote, builds the view from the approved issues, the threads, the jobs and
+leases, the `main` commit, the day's spend and the caps, calls `decide`, and
+applies each action in its own transaction. There is no batch weaver and no fix
+loop store: the thread record (`var/weaver.db`) is the one row per target and
+issue, with its `thread_events` log, and a failure is a thread's next attempt,
+not a job queued by the run that failed. `crates/` holds the Rust the TypeScript is ported from and is not in
 the checks.
 
 `plan/PROTOCOL.md` states the gate. Today `./checks` and

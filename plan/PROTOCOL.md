@@ -26,6 +26,23 @@ and `0028b` landed through `loom land`.
 - This repository writes no ledger row for its own work until `0011`. Until
   then, no claim rests on `loom cost report`.
 
+## One pass is the whole loop
+
+A timer outside loom calls `loom weaver tick --repo=NAME` and that call is the
+whole loop: it takes the target's tick lock, fetches the remote, builds the view
+from the approved issues, the threads, the jobs and leases, the target's `main`
+commit, the day's spend and the caps, calls `decide`, and applies each action in
+its own transaction. There is no process that lives for a batch, no batch
+weaver, and no store of the fix loop's own.
+
+The state the loop keeps is the thread record, `var/weaver.db`: one row per
+target and issue, in one of six states (`waiting`, `ready`, `running`,
+`candidate`, `landed`, `parked`), with a `thread_events` log beside it. Every
+move is a legal transition, and every write carries its event. A red run is a
+thread that has not landed; the tick queues its next attempt until the thread's
+attempts run out and the tick parks it. A person's word, and only that, takes a
+thread out of `parked`.
+
 ## The rules
 
 1. **The checks are read from `main`, not from your branch.** A branch cannot widen
