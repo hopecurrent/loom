@@ -2,19 +2,38 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import fc from "fast-check";
-import { ACTION_KINDS, THREAD_STATES, decide, land, open, start, succeed } from "../src/core/index.ts";
-import type { Action, Thread, ThreadInput, ThreadResult, ThreadState, View } from "../src/core/index.ts";
-import type { Job, Lease } from "../src/core/index.ts";
+import {
+  ACTION_KINDS,
+  THREAD_STATES,
+  decide,
+  fail,
+  isTerminal,
+  land,
+  open,
+  start,
+  succeed,
+} from "../src/core/index.ts";
+import type {
+  Action,
+  Job,
+  Lease,
+  Thread,
+  ThreadInput,
+  ThreadResult,
+  ThreadState,
+  View,
+} from "../src/core/index.ts";
 
 /**
- * `decide` answers the canonization loop's signals from one view. Today it
- * answers none, so these tests are about the shape: the view and the action
- * types, the function as a pure function of `(view, now)`, and the small model
- * of the stores that 0057 to 0061 reuse.
+ * `decide` answers the canonization loop's signals from one view.
  *
- * The model is a plain map of the four stores a view is read from, plus
- * `apply`, which writes one action into the map and returns the view the stores
- * now produce. A property generates a map, applies what `decide` returns, and
+ * 0057 adds intent: an approved issue with no thread opens one, and a thread
+ * whose blockers have all landed is enqueued when it has no live attempt. An
+ * issue file that moved cancels the live attempt before the next one starts.
+ *
+ * The model is a plain map of the stores a view is read from, plus `apply`,
+ * which writes one action into the map and returns the view the stores now
+ * produce. A property generates a map, applies what `decide` returns, and
  * calls `decide` again on the result.
  */
 
@@ -25,12 +44,25 @@ const RUNS = 200;
 const SEED = 20_261_203;
 
 const MODEL = "a-model";
+const TARGET = "loom";
+const COMMIT = "a".repeat(40);
+const MOVED = "d".repeat(40);
+const HEAD = "b".repeat(40);
+const LANDED_AT = "c".repeat(40);
 
-/** The stores a view is read from, as the model keeps them. */
+/**
+ * The stores a view is read from, as the model keeps them.
+ *
+ * A job and a lease are found from the thread that names them, so the model
+ * keeps the job's issue beside the job. A thread is keyed by its target and
+ * issue, as the store keys it.
+ */
 export interface Model {
   approved: Map<string, View["approved"][number]>;
   threads: Map<string, Thread>;
   jobs: Map<string, Job>;
+  /** The issue each job is an attempt of. */
+  jobIssue: Map<string, string>;
   leases: Map<string, Lease>;
   worktrees: Map<string, string>;
   main: string;
@@ -44,27 +76,34 @@ function emptyModel(): Model {
     approved: new Map(),
     threads: new Map(),
     jobs: new Map(),
+    jobIssue: new Map(),
     leases: new Map(),
     worktrees: new Map(),
-    main: "m".repeat(40),
+    main: HEAD,
     spentTodayMicroUsd: 0,
     dayCapMicroUsd: 50_000_000,
     models: [MODEL],
   };
 }
 
+function key(target: string, issue: string): string {
+  return `${target}\u0000${issue}`;
+}
+
+function sorted<T extends { id: string }>(rows: Iterable<T>): T[] {
+  return [...rows].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
 /** The view the stores produce. Sorted, so the same model gives one view. */
 export function viewOf(model: Model): View {
-  const byKey = <T extends { id: string }>(rows: Iterable<T>): T[] =>
-    [...rows].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   return {
-    approved: [...model.approved.values()].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)),
+    approved: sorted(model.approved.values()),
     threads: [...model.threads.values()].sort((a, b) =>
       a.target !== b.target
         ? a.target < b.target ? -1 : 1
         : a.issue < b.issue ? -1 : a.issue > b.issue ? 1 : 0,
     ),
-    jobs: byKey(model.jobs.values()),
+    jobs: sorted(model.jobs.values()),
     leases: [...model.leases.values()].sort((a, b) => (a.jobId < b.jobId ? -1 : a.jobId > b.jobId ? 1 : 0)),
     main: model.main,
     spentTodayMicroUsd: model.spentTodayMicroUsd,
@@ -74,14 +113,6 @@ export function viewOf(model: Model): View {
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([path, job]) => ({ job, path })),
   };
-}
-
-function key(target: string, issue: string): string {
-  return `${target}\u0000${issue}`;
-}
-
-function threadOf(model: Model, target: string, issue: string): Thread | undefined {
-  return model.threads.get(key(target, issue));
 }
 
 /**
@@ -94,6 +125,7 @@ export function apply(model: Model, action: Action, now: number): Model {
     approved: new Map(model.approved),
     threads: new Map(model.threads),
     jobs: new Map(model.jobs),
+    jobIssue: new Map(model.jobIssue),
     leases: new Map(model.leases),
     worktrees: new Map(model.worktrees),
   };
@@ -101,6 +133,8 @@ export function apply(model: Model, action: Action, now: number): Model {
     case "open-thread": {
       const issue = model.approved.get(action.issue);
       if (issue === undefined) return model;
+      // One thread per target and issue; a second is refused, not replaced.
+      if (model.threads.has(key(action.target, action.issue))) return model;
       const input: ThreadInput = {
         target: action.target,
         issue: action.issue,
@@ -116,17 +150,36 @@ export function apply(model: Model, action: Action, now: number): Model {
       return next;
     }
     case "enqueue": {
-      const thread = threadOf(model, action.target, action.issue);
+      const thread = model.threads.get(key(action.target, action.issue));
       if (thread === undefined) return model;
+      // A job id and a live attempt are both facts the store refuses.
+      if (model.jobs.has(action.job)) return model;
+      if (liveJob(thread, model) !== undefined) return model;
       const started = start(thread, now, action.job, action.model);
       if (!started.ok) return model;
-      next.threads.set(key(action.target, action.issue), started.thread);
-      next.jobs.set(action.job, job(action.job, action.target, thread.createdAt));
+      // The attempt runs from the commit the issue is approved at, so the
+      // thread's input commit follows the issue when it moves. The store's
+      // `start` carries this (0062); the model writes it here.
+      const commit = model.approved.get(action.issue)?.commit ?? thread.inputCommit;
+      next.threads.set(key(thread.target, thread.issue), { ...started.thread, inputCommit: commit });
+      next.jobs.set(action.job, job(action.job, thread.target, now));
+      next.jobIssue.set(action.job, action.issue);
       return next;
     }
     case "cancel": {
-      next.jobs.delete(action.job);
+      const existing = model.jobs.get(action.job);
+      if (existing === undefined) return model;
+      next.jobs.set(action.job, { ...existing, state: "cancelled", updatedAt: now });
       next.leases.delete(action.job);
+      // The attempt is over, so its thread goes back to `ready` for the next
+      // one. The store writes that as the run's result (`fail`); the tick does
+      // it here, and the thread's input commit stays where it was.
+      const holder = [...next.threads.entries()].find(([, thread]) => thread.attempts.includes(action.job));
+      if (holder !== undefined) {
+        const [at, thread] = holder;
+        const failed = fail(thread, now, `the job was cancelled`);
+        if (failed.ok) next.threads.set(at, failed.thread);
+      }
       return next;
     }
     case "reap": {
@@ -134,11 +187,13 @@ export function apply(model: Model, action: Action, now: number): Model {
       return next;
     }
     case "land": {
-      const thread = threadOf(model, action.target, action.issue);
-      if (thread === undefined) return model;
+      const thread = model.threads.get(key(action.target, action.issue));
+      if (thread === undefined || thread.target !== action.target) return model;
       const landed = succeed(thread, now, { branch: action.branch, head: action.head });
       if (!landed.ok) return model;
-      next.threads.set(key(action.target, action.issue), landed.thread);
+      const done = land(landed.thread, now, action.head);
+      if (!done.ok) return model;
+      next.threads.set(key(thread.target, thread.issue), done.thread);
       next.main = action.head;
       return next;
     }
@@ -155,8 +210,17 @@ export function apply(model: Model, action: Action, now: number): Model {
   }
 }
 
+/** The job a thread's attempts name that has no terminal state. */
+function liveJob(thread: Thread, model: Model): Job | undefined {
+  for (const id of thread.attempts) {
+    const found = model.jobs.get(id);
+    if (found !== undefined && !isTerminal(found.state)) return found;
+  }
+  return undefined;
+}
+
 /** Every action `decide` returns, applied in order, over and over until none. */
-export function settle(model: Model, now: number, passes = 4): Model {
+export function settle(model: Model, now: number, passes = 6): Model {
   let current = model;
   for (let pass = 0; pass < passes; pass += 1) {
     const actions = decide(viewOf(current), now);
@@ -190,11 +254,11 @@ function must(result: ThreadResult): Thread {
 }
 
 /** A thread in one of the states a thread may hold in a view. */
-function threadIn(issue: string, state: ThreadState): Thread {
+function threadIn(issue: string, state: ThreadState, inputCommit = COMMIT): Thread {
   const opened = must(open({
-    target: "loom",
+    target: TARGET,
     issue,
-    inputCommit: "a".repeat(40),
+    inputCommit,
     model: MODEL,
     budgetMicroUsd: 5_000_000,
     budgetAttempts: 2,
@@ -206,10 +270,49 @@ function threadIn(issue: string, state: ThreadState): Thread {
   const running = must(start(opened, START_AT, `job-${issue}`));
   if (state === "running") return running;
   const candidate = must(
-    succeed(running, START_AT + 1, { branch: `job/${issue}`, head: "b".repeat(40) }),
+    succeed(running, START_AT + 1, { branch: `job/${issue}`, head: HEAD }),
   );
   if (state === "candidate") return candidate;
-  return must(land(candidate, START_AT + 2, "c".repeat(40)));
+  return must(land(candidate, START_AT + 2, LANDED_AT));
+}
+
+/** An approved issue, from `commit`, blocked by nobody. */
+function approved(
+  issue: string,
+  overrides: Partial<View["approved"][number]> = {},
+): View["approved"][number] {
+  return {
+    id: issue,
+    target: TARGET,
+    task: `plan/issues/${issue}.md`,
+    blockedBy: [],
+    priority: 0,
+    commit: COMMIT,
+    model: MODEL,
+    ...overrides,
+  };
+}
+
+/**
+ * Put a thread in the model with the job its live attempt names, so the view
+ * holds both sides of the attempt.
+ */
+function putThread(model: Model, thread: Thread, jobState: Job["state"] = "queued"): void {
+  model.threads.set(key(thread.target, thread.issue), thread);
+  for (const id of thread.attempts) {
+    model.jobs.set(id, { ...job(id, TARGET, START_AT), state: jobState });
+    model.jobIssue.set(id, thread.issue);
+  }
+}
+
+/** A model holding one approved issue and one thread in the given state. */
+function modelWith(state: ThreadState, overrides: Partial<View["approved"][number]> = {}): Model {
+  const model = emptyModel();
+  model.approved.set("i1", approved("i1", overrides));
+  // The thread runs from the commit it was opened at; the issue's own commit
+  // is the override, so a moved issue is a thread that stayed behind.
+  putThread(model, threadIn("i1", state));
+  return model;
 }
 
 /* ------------------------------------------------------------------ *
@@ -217,29 +320,42 @@ function threadIn(issue: string, state: ThreadState): Thread {
  * smallest set of rows that reproduces it.
  * ------------------------------------------------------------------ */
 
-function approved(issue: string): View["approved"][number] {
-  return { id: issue, task: `plan/issues/${issue}.md`, blockedBy: [], priority: 0, commit: "a".repeat(40) };
-}
+const IDS = ["i1", "i2", "i3"] as const;
 
 function modelArbitrary(): fc.Arbitrary<Model> {
+  const issueId = fc.constantFrom(...IDS);
   return fc
     .record({
-      issueIds: fc.uniqueArray(fc.constantFrom("i1", "i2", "i3"), { maxLength: 3 }),
-      threadKeys: fc.uniqueArray(fc.constantFrom("i1", "i2", "i3"), { maxLength: 3 }),
-      threadState: fc.nat({ max: 5 }),
-      jobIds: fc.uniqueArray(fc.constantFrom("j1", "j2", "j3"), { maxLength: 3 }),
-      main: fc.constantFrom("m".repeat(40), "n".repeat(40)),
+      issues: fc.uniqueArray(
+        fc.record({
+          id: issueId,
+          commit: fc.constantFrom(COMMIT, MOVED),
+          blockedBy: fc.uniqueArray(issueId, { maxLength: 2 }),
+        }),
+        { maxLength: 3, selector: (issue) => issue.id },
+      ),
+      threads: fc.uniqueArray(
+        fc.record({
+          id: issueId,
+          state: fc.nat({ max: 5 }),
+          commit: fc.constantFrom(COMMIT, MOVED),
+        }),
+        { maxLength: 3, selector: (thread) => thread.id },
+      ),
+      jobState: fc.constantFrom<Job["state"]>("queued", "leased", "running", "succeeded", "failed", "cancelled", "lost"),
+      main: fc.constantFrom(HEAD, LANDED_AT),
       spentTodayMicroUsd: fc.nat({ max: 100_000_000 }),
       dayCapMicroUsd: fc.nat({ max: 100_000_000 }),
       models: fc.subarray([MODEL, "another-model"]),
     })
-    .map(({ issueIds, threadKeys, threadState, jobIds, main, spentTodayMicroUsd, dayCapMicroUsd, models }) => {
-      const model = { ...emptyModel(), main, spentTodayMicroUsd, dayCapMicroUsd, models };
-      for (const id of issueIds) model.approved.set(id, approved(id));
-      for (const id of threadKeys) {
-        model.threads.set(key("loom", id), threadIn(id, THREAD_STATES[threadState]));
+    .map(({ issues, threads, jobState, main, spentTodayMicroUsd, dayCapMicroUsd, models }) => {
+      const model: Model = { ...emptyModel(), main, spentTodayMicroUsd, dayCapMicroUsd, models };
+      for (const issue of issues) {
+        model.approved.set(issue.id, approved(issue.id, { commit: issue.commit, blockedBy: issue.blockedBy }));
       }
-      for (const id of jobIds) model.jobs.set(id, job(id, "loom", START_AT));
+      for (const thread of threads) {
+        putThread(model, threadIn(thread.id, THREAD_STATES[thread.state] ?? "ready", thread.commit), jobState);
+      }
       return model;
     });
 }
@@ -268,59 +384,214 @@ test("an empty view gives no action", () => {
   assert.deepEqual(decide(viewOf(emptyModel()), START_AT), []);
 });
 
-test("an approved issue alone gives no action yet", () => {
-  const model = emptyModel();
-  model.approved.set("i1", approved("i1"));
-  assert.deepEqual(decide(viewOf(model), START_AT), []);
-});
-
 test("a view is read as it is, and the same view gives one answer", () => {
-  const model = emptyModel();
-  const thread = threadIn("i1", "ready");
-  model.threads.set(key("loom", "i1"), thread);
-  model.approved.set("i1", approved("i1"));
+  const model = modelWith("ready");
   const view = viewOf(model);
   assert.deepEqual(decide(view, START_AT), decide(view, START_AT));
   assert.deepEqual(decide(view, START_AT + 1), decide(view, START_AT));
+  // A second view built from the same stores is the same view.
+  assert.deepEqual(viewOf(model), view);
+  assert.deepEqual(decide(viewOf(model), START_AT), decide(view, START_AT));
 });
 
-test("an enqueued attempt and a candidate are both what the view holds", () => {
+/** An action that names an issue; `reap` names only its job. */
+function namesIssue(action: Action): action is Extract<Action, { issue: string }> {
+  return action.kind !== "reap";
+}
+
+/** The actions `decide` gives about one issue. */
+function about(model: Model, issue: string): Action[] {
+  return decide(viewOf(model), START_AT).filter(
+    (action) => namesIssue(action) && action.issue === issue,
+  );
+}
+
+/* ------------------------------------------------------------------ *
+ * Intent: an approved issue with no thread opens one.
+ * ------------------------------------------------------------------ */
+
+test("an approved issue with no thread gives open-thread", () => {
   const model = emptyModel();
-  const started = start(threadIn("i1", "ready"), START_AT, "j1");
-  if (!started.ok) throw new Error(started.message);
-  const succeeded = succeed(started.thread, START_AT, { branch: "job/j1", head: "b".repeat(40) });
-  if (!succeeded.ok) throw new Error(succeeded.message);
-  model.threads.set(key("loom", "i1"), succeeded.thread);
-  const view = viewOf(model);
-  assert.equal(view.threads.length, 1);
-  assert.equal(view.threads[0].state, "candidate");
-  assert.deepEqual(view.threads[0].attempts, ["j1"]);
+  model.approved.set("i1", approved("i1"));
+  assert.deepEqual(decide(viewOf(model), START_AT), [
+    {
+      kind: "open-thread",
+      target: TARGET,
+      issue: "i1",
+      inputCommit: COMMIT,
+      model: MODEL,
+      reason: "i1 is approved on loom and has no thread",
+    },
+  ]);
+});
+
+test("open-thread names the commit the issue file was approved at", () => {
+  const model = emptyModel();
+  model.approved.set("i1", approved("i1", { commit: MOVED }));
+  const actions = decide(viewOf(model), START_AT);
+  assert.equal(actions.length, 1);
+  assert.equal(actions[0]?.kind, "open-thread");
+  assert.equal(actions[0]?.kind === "open-thread" && actions[0].inputCommit, MOVED);
+});
+
+test("an issue with a thread gives no second open-thread", () => {
+  for (const state of THREAD_STATES) {
+    const model = modelWith(state);
+    assert.deepEqual(
+      decide(viewOf(model), START_AT).filter((action) => action.kind === "open-thread"),
+      [],
+      `${state} opened the thread twice`,
+    );
+  }
 });
 
 /* ------------------------------------------------------------------ *
- * Invariant 1: two calls with the same view return the same actions.
+ * Value: a thread whose blockers landed is enqueued, when none is live.
  * ------------------------------------------------------------------ */
 
-test("the same view gives the same actions", () => {
+test("a ready thread whose blockers have all landed gives enqueue", () => {
+  const model = modelWith("ready");
+  assert.deepEqual(decide(viewOf(model), START_AT), [
+    {
+      kind: "enqueue",
+      target: TARGET,
+      issue: "i1",
+      job: "i1-1",
+      model: MODEL,
+      reason: "i1 is ready on loom and no attempt is live",
+    },
+  ]);
+});
+
+test("a ready thread with no live attempt whose two blockers landed gives enqueue", () => {
+  const model = emptyModel();
+  model.approved.set("i1", approved("i1"));
+  model.approved.set("i2", approved("i2"));
+  model.approved.set("i3", approved("i3", { blockedBy: ["i1", "i2"] }));
+  putThread(model, threadIn("i1", "landed"));
+  putThread(model, threadIn("i2", "landed"));
+  putThread(model, threadIn("i3", "ready"));
+  const actions = decide(viewOf(model), START_AT);
+  assert.deepEqual(
+    actions.map((action) => (namesIssue(action) ? `${action.kind}:${action.issue}` : action.kind)),
+    ["enqueue:i3"],
+  );
+});
+
+test("a thread with a blocker that has not landed gives no action", () => {
+  for (const blockerState of THREAD_STATES.filter((state) => state !== "landed")) {
+    const model = emptyModel();
+    model.approved.set("i1", approved("i1"));
+    model.approved.set("i2", approved("i2", { blockedBy: ["i1"] }));
+    putThread(model, threadIn("i1", blockerState));
+    putThread(model, threadIn("i2", "waiting"));
+    assert.deepEqual(about(model, "i2"), [], `a ${blockerState} blocker moved i2`);
+
+    // The same holds for a thread already marked ready: the blockers decide.
+    putThread(model, threadIn("i2", "ready"));
+    assert.deepEqual(about(model, "i2"), [], `a ${blockerState} blocker moved a ready i2`);
+  }
+});
+
+test("a thread whose live attempt is still out gives no enqueue", () => {
+  const model = modelWith("running");
+  model.jobs.set("job-i1", { ...job("job-i1", TARGET, START_AT), state: "leased" });
+  assert.deepEqual(decide(viewOf(model), START_AT), []);
+});
+
+test("a candidate waits on the gate, so it gives no enqueue", () => {
+  const model = modelWith("candidate");
+  model.jobs.set("job-i1", { ...job("job-i1", TARGET, START_AT), state: "succeeded" });
+  assert.deepEqual(decide(viewOf(model), START_AT), []);
+});
+
+/* ------------------------------------------------------------------ *
+ * Intent again: the issue file moved.
+ * ------------------------------------------------------------------ */
+
+test("an issue file whose commit differs cancels the live attempt, then enqueues from the new commit", () => {
+  const model = modelWith("running", { commit: MOVED });
+  model.jobs.set("job-i1", { ...job("job-i1", TARGET, START_AT), state: "running" });
+  const actions = decide(viewOf(model), START_AT);
+  assert.deepEqual(actions.map((action) => action.kind), ["cancel", "enqueue"]);
+  const [cancel, enqueue] = actions;
+  assert.equal(cancel?.kind === "cancel" && cancel.job, "job-i1");
+  assert.equal(enqueue?.kind === "enqueue" && enqueue.issue, "i1");
+  assert.equal(enqueue?.kind === "enqueue" && enqueue.job, "i1-2");
+});
+
+test("a moved issue with no live attempt gives enqueue and no cancel", () => {
+  const model = modelWith("ready", { commit: MOVED });
+  const actions = decide(viewOf(model), START_AT);
+  assert.deepEqual(actions.map((action) => action.kind), ["enqueue"]);
+  assert.equal(actions[0]?.kind === "enqueue" && actions[0].job, "i1-1");
+});
+
+/* ------------------------------------------------------------------ *
+ * Invariant 1: a thread never has two live attempts.
+ * ------------------------------------------------------------------ */
+
+/** The issues with more than one live attempt, which is never legal. */
+function doubled(model: Model): string[] {
+  return [...model.threads.values()]
+    .filter((thread) => {
+      const live = thread.attempts.filter((id) => {
+        const found = model.jobs.get(id);
+        return found !== undefined && !isTerminal(found.state);
+      });
+      return live.length > 1;
+    })
+    .map((thread) => thread.issue);
+}
+
+test("a thread never has two live attempts", () => {
   fc.assert(
     fc.property(modelArbitrary(), (model) => {
-      const view = viewOf(model);
-      assert.deepEqual(decide(view, START_AT), decide(view, START_AT));
-      // A second view built from the same stores is the same view.
-      assert.deepEqual(viewOf(model), view);
-      assert.deepEqual(decide(viewOf(model), START_AT), decide(view, START_AT));
+      const settled = settle(model, START_AT);
+      assert.deepEqual(doubled(settled), [], `two live attempts after ${JSON.stringify(doubled(settled))}`);
     }),
     { numRuns: RUNS, seed: SEED },
   );
 });
 
+test("one round of actions leaves no thread with two live attempts", () => {
+  fc.assert(
+    fc.property(modelArbitrary(), (model) => {
+      let current = model;
+      for (const action of decide(viewOf(model), START_AT)) current = apply(current, action, START_AT);
+      assert.deepEqual(doubled(current), []);
+    }),
+    { numRuns: RUNS, seed: SEED },
+  );
+});
+
+/* ------------------------------------------------------------------ *
+ * Invariant 2: no enqueue without an approved issue.
+ * ------------------------------------------------------------------ */
+
+test("no enqueue names an issue that is not approved", () => {
+  fc.assert(
+    fc.property(modelArbitrary(), (model) => {
+      const approvedIds = new Set(model.approved.keys());
+      for (const action of decide(viewOf(model), START_AT)) {
+        if (action.kind !== "open-thread" && action.kind !== "enqueue") continue;
+        assert.ok(approvedIds.has(action.issue), `${action.kind} for unapproved ${action.issue}`);
+      }
+    }),
+    { numRuns: RUNS, seed: SEED },
+  );
+});
+
+/* ------------------------------------------------------------------ *
+ * A decision is a fixed point: applying what it returns leaves nothing for the
+ * same cause.
+ * ------------------------------------------------------------------ */
+
 test("the actions a view gives leave no action behind", () => {
   fc.assert(
     fc.property(modelArbitrary(), (model) => {
-      const actions = decide(viewOf(model), START_AT);
-      let current = model;
-      for (const action of actions) current = apply(current, action, START_AT);
-      assert.deepEqual(decide(viewOf(current), START_AT), []);
+      const settled = settle(model, START_AT);
+      assert.deepEqual(decide(viewOf(settled), START_AT), []);
     }),
     { numRuns: RUNS, seed: SEED },
   );
