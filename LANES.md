@@ -55,11 +55,11 @@ A lane opens, starts and closes with a commit that changes its row
 | 0063 | the job names its model | session | waiting | 0062 | — | `plan/issues/0063-the-job-names-its-model.md` |
 | 0064 | a green result names its branch and head | session | waiting | 0063 | — | `plan/issues/0064-a-result-names-its-candidate.md` |
 | 0065 | the tick builds the view and prints what decide returns | session | waiting | 0061, 0064 | — | `plan/issues/0065-the-tick-reads-and-prints.md` |
-| 0066 | the tick applies the actions that touch the queue | session | waiting | 0065 | — | `plan/issues/0066-the-tick-applies-the-queue-actions.md` |
-| 0067 | the tick lands a candidate and removes its worktree | session | waiting | 0066 | — | `plan/issues/0067-the-tick-lands.md` |
-| 0068 | the batch weaver and the fix store leave | session | waiting | 0067 | — | `plan/issues/0068-the-old-weaver-leaves.md` |
-| 0069 | the docs show the timer that calls the tick | session | waiting | 0067 | — | `plan/issues/0069-the-timer.md` |
-| 0070 | the worker image holds Node, git, and pi | session | waiting | 0035 | — | `plan/issues/0070-the-worker-image.md` |
+| 0066 | the tick applies the actions that touch the queue | session | done | — | withdrawn, 0077 to 0079 | `plan/issues/0066-the-tick-applies-the-queue-actions.md` |
+| 0067 | the tick lands a candidate and removes its worktree | session | waiting | 0079 | — | `plan/issues/0067-the-tick-lands.md` |
+| 0068 | the batch weaver and the fix store leave | session | done | — | withdrawn, 0080 to 0083 | `plan/issues/0068-the-old-weaver-leaves.md` |
+| 0069 | the docs show the timer that calls the tick | session | open | — | — | `plan/issues/0069-the-timer.md` |
+| 0070 | the worker image holds Node, git, and pi | session | open | — | — | `plan/issues/0070-the-worker-image.md` |
 | 0071 | the agent script starts a container with five mounts | session | waiting | 0070 | — | `plan/issues/0071-the-agent-script-starts-a-container.md` |
 | 0072 | the container runs the pinned image and a short environment | session | waiting | 0071 | — | `plan/issues/0072-the-container-runs-a-pinned-image.md` |
 | 0073 | a stop stops the container | session | waiting | 0072 | — | `plan/issues/0073-a-stop-stops-the-container.md` |
@@ -68,6 +68,13 @@ A lane opens, starts and closes with a commit that changes its row
 | 0015 | the bar survives the desk: a lane row closes when its branch merges, and a run's work dir stays out of both | session | done | — | main | `plan/issues/0015-the-bar-survives-the-desk.md` |
 | 0075 | a test has a time limit | session | done | — | main | `plan/issues/0075-a-test-has-a-time-limit.md` |
 | 0076 | the agent script reports each reply as it arrives | session | open | — | — | `plan/issues/0076-the-agent-script-reports-each-reply.md` |
+| 0077 | the tick opens a thread and queues a job | session | waiting | 0065 | — | `plan/issues/0077-the-tick-opens-a-thread-and-queues-a-job.md` |
+| 0078 | the tick cancels a job and reaps a lost lease | session | waiting | 0077 | — | `plan/issues/0078-the-tick-cancels-and-reaps.md` |
+| 0079 | the tick parks a thread and tells the owner | session | waiting | 0078 | — | `plan/issues/0079-the-tick-parks-and-notifies.md` |
+| 0080 | the batch weaver's verbs leave | session | waiting | 0067 | — | `plan/issues/0080-the-weaver-verbs-leave.md` |
+| 0081 | the fix loop keeps no store of its own | session | waiting | 0067 | — | `plan/issues/0081-the-fix-loop-keeps-no-store.md` |
+| 0082 | the worker queues no fix after a failed run | session | waiting | 0067 | — | `plan/issues/0082-the-worker-queues-no-fix.md` |
+| 0083 | the docs name the tick and the thread record | session | waiting | 0067 | — | `plan/issues/0083-the-docs-name-the-tick.md` |
 | docs-workflow | The broker and canonizer model, and the proof bar | session | done | — | main | design/exchange.md |
 | gate-hardening | the issue gate refuses the bypasses three review passes found | session | done | — | main | `plan/issues/0008-issue-gate.md` |
 | bar | the checks are the bar, and the tree meets it with no accepted faults | session | done | — | main | `plan/PROTOCOL.md` |
