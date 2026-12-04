@@ -58,3 +58,15 @@ if ! spec_show main:tools/standards.py >"$standards" 2>/dev/null; then
   exit 1
 fi
 python3 -I "$standards" .
+
+# The publication guard, on the tree: a home path, a key-shaped string, or a
+# secret file fails here, before the change lands, so `main` stays a history
+# that can go to GitHub. Names from git are left to the pre-push hook: a scratch
+# tree's refs are not the desk's.
+guard="$(mktemp -t spec-sanitize.XXXXXX)"
+trap 'rm -f "$standards" "$guard"' EXIT
+if ! spec_show main:tools/sanitize.py >"$guard" 2>/dev/null; then
+  echo "checks: $spec has no readable sanitizer; the publication guard cannot run" >&2
+  exit 1
+fi
+python3 -I "$guard" --tree --no-git-identity
