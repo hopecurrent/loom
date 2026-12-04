@@ -12,11 +12,14 @@
  * function is a pure function of the two, so two calls with the same view
  * return the same actions.
  *
- * Two signals are answered here: an approved issue with no thread opens one
+ * Three signals are answered here: an approved issue with no thread opens one
  * (intent), and a thread whose blockers have all landed is enqueued when it
  * has no live attempt. When an issue file moves, the thread's one live attempt
- * is cancelled before the next one is enqueued from the new commit. The
- * remaining signals are 0058 to 0061, one branch each.
+ * is cancelled before the next one is enqueued from the new commit. A thread
+ * that reached its budget (spend or attempts) is parked with the number in the
+ * reason, and no `enqueue` is given once the day's spend reached its cap, or
+ * when the job would not report the spend the cap counts. The remaining
+ * signals are 0059 to 0061, one branch each.
  */
 
 import { isTerminal } from "./states.ts";
@@ -66,9 +69,15 @@ export interface View {
   main: string;
   /** What the day has cost so far, in micro-USD. */
   spentTodayMicroUsd: number;
-  /** What the day may cost, in micro-USD. */
+  /**
+   * What the day may cost, in micro-USD. A cap of `0` means nothing more may
+   * be started today.
+   */
   dayCapMicroUsd: number;
-  /** The models an `enqueue` may name. */
+  /**
+   * The models an `enqueue` may name. Empty means no model is allowed, so no
+   * `enqueue` is given.
+   */
   models: readonly string[];
   /** The worktrees on disk. Empty when none were read. */
   worktrees?: readonly WorktreeView[];
@@ -123,6 +132,42 @@ function threadFor(view: View, target: string, issue: string): Thread | undefine
 }
 
 /**
+ * The budgets the thread has reached, as the lines its park repeats. An
+ * attempt that has not reported its spend is not counted: loom never
+ * estimates, so the attempt's cost shows up when its result does.
+ */
+function reached(thread: Thread): string[] {
+  const lines: string[] = [];
+  const attempts = thread.attempts.length;
+  if (attempts >= thread.budgetAttempts) {
+    lines.push(`${thread.issue} used ${attempts} of ${thread.budgetAttempts} attempts`);
+  }
+  if (thread.spentMicroUsd >= thread.budgetMicroUsd) {
+    lines.push(
+      `${thread.issue} spent ${thread.spentMicroUsd} of ${thread.budgetMicroUsd} micro-USD`,
+    );
+  }
+  return lines;
+}
+
+/**
+ * Whether a new attempt is allowed at all. The day's cap is read first, so a
+ * view at its cap gives no `enqueue` for any thread, and an attempt started
+ * under a cap is one the cap counts: a thread with no spend budget would
+ * report a spend the day's sum cannot hold.
+ *
+ * A model the view does not allow is refused, in the same place: an `enqueue`
+ * names the thread's model, so a thread whose model is not allowed is never
+ * started. `open-thread` is not held to the list, because 0063 is where the
+ * job's model is checked.
+ */
+function mayStart(view: View, thread: Thread): boolean {
+  if (view.spentTodayMicroUsd >= view.dayCapMicroUsd) return false;
+  if (thread.budgetMicroUsd === 0) return false;
+  return view.models.includes(thread.model);
+}
+
+/**
  * Every blocker has landed on the target, and is still approved.
  *
  * The approval is read with the blockers, so a blocker that lost its approval
@@ -171,13 +216,29 @@ function enqueue(thread: Thread, attempt: number, reason: string): Action {
  * What the one thread for this issue gives, when the thread exists.
  *
  * A `landed` thread is done and a `parked` one waits on a person's word, so
- * neither gives an action. A `waiting` thread has not been made ready yet:
- * `makeReady` is what starts the first attempt, not `decide`.
+ * neither gives an action. A thread that reached its budget is parked,
+ * whichever state it is in: a live attempt is not cancelled here, because its
+ * result is what says what it cost. A `waiting` thread has not been made ready
+ * yet: `makeReady` is what starts the first attempt, not `decide`.
  */
 function threadActions(view: View, issue: ApprovedView): Action[] {
   const thread = threadFor(view, issue.target, issue.id);
   if (thread === undefined) return [openThread(issue.target, issue)];
   if (thread.state === "landed" || thread.state === "parked") return [];
+  // The budget is answered before anything that would start a run: a thread
+  // that has used its attempts or its spend is parked, and park is terminal
+  // until a person releases it.
+  const budgets = reached(thread);
+  if (budgets.length > 0) {
+    return [
+      {
+        kind: "park",
+        target: thread.target,
+        issue: thread.issue,
+        reason: budgets.join("; "),
+      },
+    ];
+  }
   if (thread.state === "waiting") return [];
   if (!blockersLanded(view, issue.target, issue.blockedBy)) return [];
 
@@ -202,16 +263,24 @@ function threadActions(view: View, issue: ApprovedView): Action[] {
             job: live.id,
             reason: `${thread.issue} moved from ${thread.inputCommit} to ${issue.commit}`,
           }]),
-      enqueue(
-        thread,
-        thread.attempts.length + 1,
-        `${thread.issue} changed at ${issue.commit}; run its brief from there`,
-      ),
+      ...(mayStart(view, thread)
+        ? [enqueue(
+            thread,
+            thread.attempts.length + 1,
+            `${thread.issue} changed at ${issue.commit}; run its brief from there`,
+          )]
+        : []),
     ];
   }
 
   // A run is live, so the thread is not started again.
   if (live !== undefined) return [];
+  // The attempt's id is the next number, so a job already written under it
+  // would be the same attempt: there is nothing new to start.
+  if (view.jobs.some((job) => job.id === `${thread.issue}-${thread.attempts.length + 1}`)) {
+    return [];
+  }
+  if (!mayStart(view, thread)) return [];
   return [
     enqueue(
       thread,

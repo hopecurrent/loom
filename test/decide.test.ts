@@ -10,6 +10,7 @@ import {
   isTerminal,
   land,
   open,
+  park,
   start,
   succeed,
 } from "../src/core/index.ts";
@@ -30,6 +31,11 @@ import type {
  * 0057 adds intent: an approved issue with no thread opens one, and a thread
  * whose blockers have all landed is enqueued when it has no live attempt. An
  * issue file that moved cancels the live attempt before the next one starts.
+ *
+ * 0058 adds budget and cost: a thread that reached its spend or its attempts
+ * is parked with the number in the reason, no `enqueue` is given once the day's
+ * spend reached its cap, and an `enqueue` never names a model outside the
+ * allowed list.
  *
  * The model is a plain map of the stores a view is read from, plus `apply`,
  * which writes one action into the map and returns the view the stores now
@@ -198,6 +204,11 @@ export function apply(model: Model, action: Action, now: number): Model {
       return next;
     }
     case "park": {
+      const thread = model.threads.get(key(action.target, action.issue));
+      if (thread === undefined) return model;
+      const parked = park(thread, now, action.reason);
+      if (!parked.ok) return model;
+      next.threads.set(key(thread.target, thread.issue), parked.thread);
       return next;
     }
     case "remove-worktree": {
@@ -254,20 +265,31 @@ function must(result: ThreadResult): Thread {
 }
 
 /** A thread in one of the states a thread may hold in a view. */
-function threadIn(issue: string, state: ThreadState, inputCommit = COMMIT): Thread {
+function threadIn(
+  issue: string,
+  state: ThreadState,
+  inputCommit = COMMIT,
+  budgets: { budgetMicroUsd?: number; budgetAttempts?: number; spentMicroUsd?: number } = {},
+): Thread {
   const opened = must(open({
     target: TARGET,
     issue,
     inputCommit,
     model: MODEL,
-    budgetMicroUsd: 5_000_000,
-    budgetAttempts: 2,
+    budgetMicroUsd: budgets.budgetMicroUsd ?? 5_000_000,
+    budgetAttempts: budgets.budgetAttempts ?? 2,
     state: state === "waiting" || state === "parked" ? state : "ready",
     ...(state === "parked" ? { reason: "the owner parked it" } : {}),
     createdAt: START_AT,
   }));
-  if (state === "ready" || state === "waiting" || state === "parked") return opened;
-  const running = must(start(opened, START_AT, `job-${issue}`));
+  // Spend is reported by a result, so the model writes it the way `charge`
+  // does: a total that never falls, never above the budget.
+  const spent = { ...opened, spentMicroUsd: budgets.spentMicroUsd ?? 0 };
+  if (spent.spentMicroUsd > spent.budgetMicroUsd) {
+    throw new Error(`${issue} cannot have spent past its budget`);
+  }
+  if (state === "ready" || state === "waiting" || state === "parked") return spent;
+  const running = must(start(spent, START_AT, `job-${issue}`));
   if (state === "running") return running;
   const candidate = must(
     succeed(running, START_AT + 1, { branch: `job/${issue}`, head: HEAD }),
@@ -306,12 +328,19 @@ function putThread(model: Model, thread: Thread, jobState: Job["state"] = "queue
 }
 
 /** A model holding one approved issue and one thread in the given state. */
-function modelWith(state: ThreadState, overrides: Partial<View["approved"][number]> = {}): Model {
+function modelWith(
+  state: ThreadState,
+  overrides: Partial<View["approved"][number]> = {},
+  budgets: { spent?: number; budgetMicroUsd?: number } = {},
+): Model {
   const model = emptyModel();
   model.approved.set("i1", approved("i1", overrides));
   // The thread runs from the commit it was opened at; the issue's own commit
   // is the override, so a moved issue is a thread that stayed behind.
-  putThread(model, threadIn("i1", state));
+  putThread(model, threadIn("i1", state, COMMIT, {
+    spentMicroUsd: budgets.spent ?? 0,
+    budgetMicroUsd: budgets.budgetMicroUsd ?? 5_000_000,
+  }));
   return model;
 }
 
@@ -339,6 +368,10 @@ function modelArbitrary(): fc.Arbitrary<Model> {
           id: issueId,
           state: fc.nat({ max: 5 }),
           commit: fc.constantFrom(COMMIT, MOVED),
+          // A thread that reached its spend or its attempts is what the
+          // budget signal reads, so the generator writes both.
+          budgetMicroUsd: fc.constantFrom(1, 5_000_000),
+          spentMicroUsd: fc.constantFrom(0, 1, 5_000_000),
         }),
         { maxLength: 3, selector: (thread) => thread.id },
       ),
@@ -354,7 +387,18 @@ function modelArbitrary(): fc.Arbitrary<Model> {
         model.approved.set(issue.id, approved(issue.id, { commit: issue.commit, blockedBy: issue.blockedBy }));
       }
       for (const thread of threads) {
-        putThread(model, threadIn(thread.id, THREAD_STATES[thread.state] ?? "ready", thread.commit), jobState);
+        const budgetMicroUsd = thread.budgetMicroUsd;
+        // Spend never sits above the budget: a thread is opened at 0 and
+        // charged up to it, so a generated thread respects that too.
+        const spentMicroUsd = Math.min(thread.spentMicroUsd, budgetMicroUsd);
+        putThread(
+          model,
+          threadIn(thread.id, THREAD_STATES[thread.state] ?? "ready", thread.commit, {
+            budgetMicroUsd,
+            spentMicroUsd,
+          }),
+          jobState,
+        );
       }
       return model;
     });
@@ -576,6 +620,154 @@ test("no enqueue names an issue that is not approved", () => {
       for (const action of decide(viewOf(model), START_AT)) {
         if (action.kind !== "open-thread" && action.kind !== "enqueue") continue;
         assert.ok(approvedIds.has(action.issue), `${action.kind} for unapproved ${action.issue}`);
+      }
+    }),
+    { numRuns: RUNS, seed: SEED },
+  );
+});
+
+/* ------------------------------------------------------------------ *
+ * Budget: a thread that reached its spend or its attempts is parked.
+ * ------------------------------------------------------------------ */
+
+test("a thread that spent its whole budget gives park, with the number", () => {
+  const model = modelWith("ready", {}, { spent: 5_000_000 });
+  assert.deepEqual(decide(viewOf(model), START_AT), [
+    {
+      kind: "park",
+      target: TARGET,
+      issue: "i1",
+      reason: "i1 spent 5000000 of 5000000 micro-USD",
+    },
+  ]);
+});
+
+test("a thread that used its whole attempts budget gives park, with the number", () => {
+  // Two attempts allowed, one run and one cancelled: no live attempt, and no
+  // attempt left to start.
+  const model = emptyModel();
+  model.approved.set("i1", approved("i1"));
+  const opened = must(open({
+    target: TARGET,
+    issue: "i1",
+    inputCommit: COMMIT,
+    model: MODEL,
+    budgetMicroUsd: 5_000_000,
+    budgetAttempts: 1,
+    state: "ready",
+    createdAt: START_AT,
+  }));
+  const running = must(start(opened, START_AT, "i1-1"));
+  model.threads.set(key(TARGET, "i1"), must(fail(running, START_AT + 1, "the run was stopped")));
+  model.jobs.set("i1-1", { ...job("i1-1", TARGET, START_AT), state: "failed" });
+  assert.deepEqual(decide(viewOf(model), START_AT), [
+    { kind: "park", target: TARGET, issue: "i1", reason: "i1 used 1 of 1 attempts" },
+  ]);
+});
+
+test("a thread under its budget is not parked", () => {
+  const model = modelWith("ready", {}, { spent: 4_999_999 });
+  assert.deepEqual(decide(viewOf(model), START_AT).map((action) => action.kind), ["enqueue"]);
+});
+
+/* ------------------------------------------------------------------ *
+ * Cost: no enqueue at the day's cap, and no model outside the list.
+ * ------------------------------------------------------------------ */
+
+test("no enqueue is given once the day's spend reached the cap", () => {
+  for (const spent of [50_000_000, 50_000_001]) {
+    const model = modelWith("ready");
+    model.spentTodayMicroUsd = spent;
+    model.dayCapMicroUsd = 50_000_000;
+    assert.deepEqual(decide(viewOf(model), START_AT), [], `spent ${spent}`);
+  }
+
+  // The cap bites on a moved issue too: the cancel still happens, the next
+  // attempt does not start.
+  const moved = modelWith("running", { commit: MOVED });
+  moved.jobs.set("job-i1", { ...job("job-i1", TARGET, START_AT), state: "running" });
+  moved.spentTodayMicroUsd = moved.dayCapMicroUsd;
+  assert.deepEqual(decide(viewOf(moved), START_AT).map((action) => action.kind), ["cancel"]);
+});
+
+test("a day under its cap still gives enqueue", () => {
+  const model = modelWith("ready");
+  model.spentTodayMicroUsd = model.dayCapMicroUsd - 1;
+  assert.deepEqual(decide(viewOf(model), START_AT).map((action) => action.kind), ["enqueue"]);
+});
+
+test("an enqueue never names a model outside the allowed list", () => {
+  const model = modelWith("ready");
+  model.models = ["another-model"];
+  assert.deepEqual(decide(viewOf(model), START_AT), []);
+
+  // An empty list allows nothing.
+  model.models = [];
+  assert.deepEqual(decide(viewOf(model), START_AT), []);
+
+  // The allowed model is the one the thread names, so it is enqueued.
+  model.models = [MODEL];
+  assert.deepEqual(decide(viewOf(model), START_AT).map((action) => action.kind), ["enqueue"]);
+});
+
+/* ------------------------------------------------------------------ *
+ * Invariant 3: a thread's attempts and spend never pass its budget.
+ * ------------------------------------------------------------------ */
+
+/** The threads whose attempts or spend are past their budget, which is never legal. */
+function overspent(model: Model): string[] {
+  return [...model.threads.values()]
+    .filter(
+      (thread) =>
+        thread.attempts.length > thread.budgetAttempts ||
+        thread.spentMicroUsd > thread.budgetMicroUsd,
+    )
+    .map((thread) => thread.issue);
+}
+
+test("a thread's attempts and spend never pass its budget", () => {
+  fc.assert(
+    fc.property(modelArbitrary(), (model) => {
+      const settled = settle(model, START_AT);
+      assert.deepEqual(overspent(settled), [], `past budget: ${overspent(settled).join(", ")}`);
+    }),
+    { numRuns: RUNS, seed: SEED },
+  );
+});
+
+/* ------------------------------------------------------------------ *
+ * Invariant 4: no enqueue once the day's spend reached the cap.
+ * ------------------------------------------------------------------ */
+
+test("no enqueue is given at the day's cap, however the loop settles", () => {
+  fc.assert(
+    fc.property(modelArbitrary(), (model) => {
+      // Every view the loop reaches from one at its cap, the first included:
+      // nothing is started, so nothing may be enqueued.
+      let current = model;
+      for (let pass = 0; pass < 6; pass += 1) {
+        if (current.spentTodayMicroUsd < current.dayCapMicroUsd) return;
+        const actions = decide(viewOf(current), START_AT);
+        for (const action of actions) {
+          assert.notEqual(
+            action.kind,
+            "enqueue",
+            `enqueue at ${current.spentTodayMicroUsd} of ${current.dayCapMicroUsd}`,
+          );
+        }
+        for (const action of actions) current = apply(current, action, START_AT);
+      }
+    }),
+    { numRuns: RUNS, seed: SEED },
+  );
+});
+
+test("every enqueue names an allowed model", () => {
+  fc.assert(
+    fc.property(modelArbitrary(), (model) => {
+      for (const action of decide(viewOf(model), START_AT)) {
+        if (action.kind !== "enqueue") continue;
+        assert.ok(model.models.includes(action.model), `enqueue named ${action.model}`);
       }
     }),
     { numRuns: RUNS, seed: SEED },
