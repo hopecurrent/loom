@@ -18,6 +18,7 @@ import {
   DEFAULT_MAX_ATTEMPTS,
   DEFAULT_TTL_MS,
   holdsCustody,
+  isTerminal,
   nextFence,
   parseState,
   pick,
@@ -31,6 +32,18 @@ const SCHEMA = readFileSync(new URL("./schema.sql", import.meta.url), "utf8");
 
 /** How an attempt ended. Loom records the worker's report, not the verdict. */
 export type Outcome = "succeeded" | "failed";
+
+/**
+ * What a cancel did.
+ *
+ * `cancelled` names the fence the job moved to and whether a lease was ended.
+ * `terminal` is a job that was already finished; `unknown` is an id the store
+ * has never seen. A refusal changes no row.
+ */
+export type CancelResult =
+  | { kind: "cancelled"; jobId: string; state: State; fence: number; leaseEnded: boolean }
+  | { kind: "terminal"; jobId: string; state: State }
+  | { kind: "unknown"; jobId: string };
 
 /**
  * What a caller supplies when enqueuing work.
@@ -70,6 +83,7 @@ export interface Jobs {
   claim(worker: string, ttlMs: number, now: number, limits?: Limits): Promise<Lease | null>;
   hold(id: string, fence: number, now: number, ttlMs?: number): Promise<boolean>;
   finish(id: string, fence: number, outcome: Outcome, now: number): Promise<boolean>;
+  cancel(id: string, reason: string | null, now: number): Promise<CancelResult>;
   reap(now: number): Promise<number>;
   lease(id: string): Promise<Lease | undefined>;
   leases(): Promise<Lease[]>;
@@ -367,6 +381,44 @@ export class Store implements Jobs {
       this.db.prepare("DELETE FROM leases WHERE job_id = ?").run(jobId);
       this.appendEvent(at, "job.finished", jobId, outcome);
       return true;
+    });
+  }
+
+  /**
+   * Take a job away from whoever holds it. In one transaction the state becomes
+   * `cancelled`, the fence advances (so the holder's next write is refused),
+   * the lease is removed and one `cancelled` event records the reason.
+   *
+   * A job that is already terminal is refused and changes no row.
+   */
+  async cancel(id: string, reason: string | null, now: number): Promise<CancelResult> {
+    const jobId = required("id", id);
+    const at = whole("now", now, 0);
+
+    return this.inTransaction(() => {
+      const job = this.jobSync(jobId);
+      if (job === undefined) return { kind: "unknown", jobId };
+      if (isTerminal(job.state)) return { kind: "terminal", jobId, state: job.state };
+
+      const fence = nextFence(job.fence);
+      const changed = this.db
+        .prepare(
+          `UPDATE jobs SET state = 'cancelled', fence = ?, updated_at = ?
+            WHERE id = ? AND fence = ? AND state = ?`,
+        )
+        .run(fence, at, jobId, job.fence, job.state);
+      if (Number(changed.changes) !== 1) {
+        // The guard lost: the row moved between the read and the write.
+        const moved = this.jobSync(jobId);
+        return moved === undefined
+          ? { kind: "unknown", jobId }
+          : { kind: "terminal", jobId, state: moved.state };
+      }
+
+      const leaseEnded = this.leaseSync(jobId) !== undefined;
+      this.db.prepare("DELETE FROM leases WHERE job_id = ?").run(jobId);
+      this.appendEvent(at, "cancelled", jobId, reason ?? null);
+      return { kind: "cancelled", jobId, state: "cancelled", fence, leaseEnded };
     });
   }
 

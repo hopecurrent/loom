@@ -44,7 +44,8 @@ state to `leased`, and increment its attempts, in one transaction.
 and MAY be set per claim.
 
 **`LEASE-advance`.** Every change of custody MUST advance the job's fence:
-a claim and a reap. The fence MUST be strictly increasing and MUST NOT be reused.
+a claim, a reap, and a cancel. The fence MUST be strictly increasing and MUST
+NOT be reused.
 
 ### 2.2 Keeping
 
@@ -70,8 +71,10 @@ the job's current fence and the job is in `leased` or `running`.
 **`LEASE-stale`.** A refused write MUST change nothing and MUST NOT be recorded
 as having happened.
 
-**`LEASE-cancel`.** A cancel MUST remove the lease, so the worker holding it can
-no longer write.
+**`LEASE-cancel`.** A cancel MUST remove the lease, and advance the fence, so
+the worker holding it can no longer write: its next hold and its result are both
+refused. The cancel itself MUST be refused, and MUST change no row, when the job
+is already terminal.
 
 ### 2.4 One writer
 

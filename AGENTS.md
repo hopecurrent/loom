@@ -35,6 +35,7 @@ explains the shape and why. `plan/` says what to build next and in what order;
 ./bin/loom claim --worker=NAME
 ./bin/loom hold  ID --fence=N
 ./bin/loom done  ID --fence=N
+./bin/loom cancel ID [--reason=TEXT]
 ./bin/loom reap
 ./bin/loom-worker [--loop]         # a worker: claim one job and run it
 ./bin/loom land <branch>          # not on this repository while it grows
@@ -44,7 +45,7 @@ explains the shape and why. `plan/` says what to build next and in what order;
 ```
 
 `./bin/loom` runs from the checkout, because the PATH does not include it. The
-verbs are `enqueue`, `claim`, `hold`, `done`, `fail`, `reap`, `leases`, `events`,
+verbs are `enqueue`, `claim`, `hold`, `done`, `fail`, `cancel`, `reap`, `leases`, `events`,
 `land`, `issue check`, `amendment check`, `weaver`, `worker check`, and `cost`.
 `loom` has no `run` verb: a worker is its own program, `bin/loom-worker`, which
 claims one job and runs it with the runner module. `pr`, `serve`, and the MCP
@@ -106,6 +107,11 @@ when it merges (`work-item-file-in-repo`).
   cost, and the party that ran the agent fills it: the local adapter reads it
   from the child, and the shim posts it with the result. Loom sums what arrives
   into the one row it writes. It never measures, estimates, or prices there.
+- **A stop is a `SIGTERM` first.** When the store refuses a hold, or the
+  timeout passes, the runner stops the agent's process group with `SIGTERM` and
+  sends `SIGKILL` after `LOOM_STOP_GRACE_MS` (default 10000) if it is still
+  there. The agent gets the chance to clean up. The run's ledger row is written
+  either way; the fence is what refuses its result.
 - **An accepted issue is a baseline.** A later change lands as a dated amendment
   in `plan/amendments/`, which names the issues it touches, and each of those
   names it back in one line at the top (`plan/AMENDMENTS.md`). Editing an

@@ -124,3 +124,60 @@ test("a bad month or a missing flag is refused, not guessed", () => {
     assert.equal(loomFails(["cost", "explode"], cwd).status, 2);
   });
 });
+
+const ENQUEUE_J1: readonly string[] = [
+  "enqueue", "--id=j1", "--repo=app", "--task=specs/feature.md",
+];
+
+test("loom cancel takes a queued job, exits 0, and records the reason", () => {
+  withWorkingDirectory((cwd) => {
+    loom([...ENQUEUE_J1], cwd);
+    const out = loom(["cancel", "j1", "--reason=the brief no longer matches"], cwd);
+    assert.match(out, /^cancelled j1 fence 1/);
+    assert.match(loom(["events"], cwd), /cancelled j1/);
+  });
+});
+
+test("loom cancel refuses a terminal job and an unknown id with exit 1, and no id with exit 2", () => {
+  withWorkingDirectory((cwd) => {
+    loom([...ENQUEUE_J1], cwd);
+    assert.equal(loom(["cancel", "j1"], cwd).startsWith("cancelled j1"), true);
+
+    const again = loomFails(["cancel", "j1"], cwd);
+    assert.equal(again.status, 1);
+    assert.match(again.stderr, /j1 is cancelled/);
+
+    const unknown = loomFails(["cancel", "no-such-job"], cwd);
+    assert.equal(unknown.status, 1);
+    assert.match(unknown.stderr, /no job no-such-job/);
+
+    const missing = loomFails(["cancel"], cwd);
+    assert.equal(missing.status, 2);
+    assert.match(missing.stderr, /cancel needs a job id/);
+
+    // The queued job is gone: a worker has nothing to claim.
+    assert.match(loom(["claim", "--worker=w1"], cwd), /^nothing to claim/);
+  });
+});
+
+test("loom cancel refuses a leased job's hold and finish, and a finished job", () => {
+  withWorkingDirectory((cwd) => {
+    loom([...ENQUEUE_J1], cwd);
+    // `claimed <job> <worker> <fence> <until>`
+    const claimed = loom(["claim", "--worker=w1"], cwd).trim().split(" ");
+    const fence = claimed[3] ?? "";
+    assert.equal(loom(["cancel", "j1"], cwd).startsWith("cancelled j1"), true);
+    assert.equal(loomFails(["hold", "j1", `--fence=${fence}`], cwd).status, 1);
+    assert.equal(loomFails(["done", "j1", `--fence=${fence}`], cwd).status, 1);
+
+    loom(["enqueue", "--id=j2", "--repo=app", "--task=specs/feature.md"], cwd);
+    const second = loom(["claim", "--worker=w1"], cwd).trim().split(" ");
+    assert.equal(second[0], "claimed", "the store hands out the queued job");
+    assert.equal(second[1], "j2");
+    const finished = loom(["done", "j2", `--fence=${second[3] ?? ""}`], cwd);
+    assert.match(finished, /^succeeded j2/);
+    const terminal = loomFails(["cancel", "j2"], cwd);
+    assert.equal(terminal.status, 1);
+    assert.match(terminal.stderr, /j2 is succeeded/);
+  });
+});

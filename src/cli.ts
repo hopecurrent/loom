@@ -13,6 +13,7 @@ export const USAGE = `usage: loom <command>
   hold    ID --fence=N
   done    ID --fence=N [--outcome=succeeded|failed]
   fail    ID --fence=N
+  cancel  ID [--reason=TEXT]
   reap
   leases
   events  [--after=N]
@@ -122,6 +123,26 @@ export async function brokerCommand(argv: readonly string[], deps: BrokerDeps): 
           return 1;
         }
         out(`${outcome} ${id}`);
+        return 0;
+      }
+      case "cancel": {
+        const id = positional[0] ?? text(flags, "id") ?? "";
+        if (id === "") {
+          err("loom: cancel needs a job id");
+          return 2;
+        }
+        const result = await jobs.cancel(id, text(flags, "reason") ?? null, now());
+        if (result.kind === "unknown") {
+          err(`loom: no job ${id}`);
+          return 1;
+        }
+        if (result.kind === "terminal") {
+          err(`loom: ${id} is ${result.state}; a cancel would change nothing`);
+          return 1;
+        }
+        out(
+          `cancelled ${id} fence ${result.fence}${result.leaseEnded ? " lease ended" : ""}`,
+        );
         return 0;
       }
       case "reap": {

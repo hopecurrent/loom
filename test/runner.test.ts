@@ -15,7 +15,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { brokerCommand } from "../src/cli.ts";
 import { Ledger } from "../src/ledger.ts";
 import { agentEnvironment, runnerCommand } from "../src/runner.ts";
 import { Store } from "../src/store.ts";
@@ -410,7 +412,11 @@ test("a timeout kills the process group and reports failed", async () => {
     assert.ok(elapsed < 5_000, `the timeout returned promptly, took ${elapsed} ms`);
 
     const log = readFileSync(join(dir, "var/log/j3.log"), "utf8");
-    assert.match(log, /timed out after 1500 ms; killing process group/);
+    assert.match(
+      log,
+      /timed out after 1500 ms; SIGTERM to process group/,
+      "the timeout is a SIGTERM first, so the agent can clean up",
+    );
     assert.ok(existsSync(join(dir, "var/worktrees/j3")), "the worktree survives the kill");
     assert.equal(
       git(repo, ["rev-parse", "--verify", "refs/heads/job/j3"]).length,
@@ -578,4 +584,105 @@ test("agentEnvironment never passes the real home or a credential variable", () 
   for (const name of ["USER", "LOGNAME", "SSH_AUTH_SOCK", "GIT_ASKPASS", "SSH_ASKPASS", "GIT_SSH_COMMAND"]) {
     assert.equal(env[name], undefined, name);
   }
+});
+
+/**
+ * An agent that hears `SIGTERM`: it writes the file that says so. A `SIGKILL`
+ * would leave the file absent, so the file is the evidence that the stop was
+ * told before it was forced.
+ */
+const TRAPPED = [
+  `printf '%s\\n' "$$" > "$LOOM_LOG.helper"`,
+  `trap 'printf "term\\n" > "$LOOM_LOG.term"' TERM`,
+  "while true; do sleep 0.1; done",
+];
+
+/**
+ * The job row as another process sees it, read with its own connection. The
+ * read is a plain `SELECT`, so it never waits for the run's write lock.
+ */
+function jobRow(dir: string, id: string): Record<string, unknown> | undefined {
+  const db = new DatabaseSync(join(dir, "var/loom.db"), { readOnly: true });
+  try {
+    return db
+      .prepare("SELECT state, fence FROM jobs WHERE id = ?")
+      .get(id);
+  } finally {
+    db.close();
+  }
+}
+
+/** `loom cancel`, the verb as it is typed, over the store the run is writing. */
+async function cancelJob(dir: string, id: string, reason: string): Promise<number> {
+  const store = Store.open(join(dir, "var/loom.db"));
+  const lines: string[] = [];
+  try {
+    const status = await brokerCommand(["cancel", id, `--reason=${reason}`], {
+      jobs: store,
+      now: () => 5_000,
+      out: (line) => lines.push(line),
+      err: (line) => lines.push(line),
+    });
+    assert.match(lines.join("\n"), new RegExp(`cancelled ${id} `));
+    return status;
+  } finally {
+    store.close();
+  }
+}
+
+test("a cancelled job's run is stopped at its next hold, and still writes its ledger row", async () => {
+  await withTemp(async (dir) => {
+    const repo = makeRepo(dir);
+    const agent = writeScript(dir, "trap", TRAPPED.join("\n"));
+    await enqueue(dir, repo, "jc");
+
+    const runPromise = run(
+      dir,
+      { AGENT_CMD: agent, LOOM_STOP_GRACE_MS: "2000" },
+      ["--timeout=60000", "--ttl=300"],
+    );
+
+    // The claim comes first; the cancel is issued while the run holds the job.
+    let leased = false;
+    for (let attempt = 0; attempt < 300 && !leased; attempt += 1) {
+      leased = jobRow(dir, "jc")?.state === "leased" &&
+        existsSync(`${join(dir, "var/log/jc.log")}.helper`);
+      if (!leased) await new Promise<void>((done) => { setTimeout(done, 20); });
+    }
+    assert.equal(leased, true, "the worker claimed the job and its agent started");
+
+    assert.equal(await cancelJob(dir, "jc", "the brief no longer matches the tree"), 0);
+    const cancelledFence = Number(jobRow(dir, "jc")?.fence);
+
+    // One hold interval (ttl / 3, 100 ms) plus the grace, and the run is back.
+    const result = await Promise.race([
+      runPromise,
+      new Promise<never>((_, refuse) => {
+        setTimeout(() => refuse(new Error("the run outlived the cancel")), 15_000);
+      }),
+    ]);
+    assert.equal(result.status, 1, "a stopped run did not succeed");
+
+    const log = readFileSync(join(dir, "var/log/jc.log"), "utf8");
+    assert.match(log, /loom: hold refused; the fence is stale/);
+    assert.match(log, /the job is no longer ours; SIGTERM to process group/);
+    assert.ok(
+      readFileSync(`${join(dir, "var/log/jc.log")}.helper`, "utf8").trim().length > 0,
+      "the agent ran before it was stopped",
+    );
+    assert.match(
+      readFileSync(`${join(dir, "var/log/jc.log")}.term`, "utf8"),
+      /term/,
+      "the agent heard the SIGTERM before anything was forced on it",
+    );
+    assert.match(log, /loom: result refused; the fence is stale/, "the stale finish is refused by name");
+
+    const job = jobRow(dir, "jc");
+    assert.equal(job?.state, "cancelled", "the stale finish did not overwrite the cancel");
+    assert.equal(job?.fence, cancelledFence, "the cancel advanced the fence");
+
+    const runs = readRuns(dir);
+    assert.equal(runs.length, 1, "a stopped run still has one cost row");
+    assert.equal(runs[0]?.runId, "jc#1");
+  });
 });

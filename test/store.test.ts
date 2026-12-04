@@ -328,3 +328,86 @@ test("two_connections_cannot_both_take_the_same_job", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a_cancelled_job_is_never_claimed_again_and_neither_claim_nor_finish_accepts_it", async () => {
+  await withStore(async (store) => {
+    await store.enqueue(job("j10", 10));
+    await store.enqueue(job("j20", 20));
+
+    const result = await store.cancel("j10", "the brief no longer matches the tree", 100);
+    assert.equal(result.kind, "cancelled");
+    const cancelled = await store.job("j10");
+    assert.equal(cancelled?.state, "cancelled");
+    assert.equal(cancelled?.fence, 1, "a cancel advances the fence");
+    assert.equal(await store.lease("j10"), undefined);
+
+    assert.equal(await store.hold("j10", 0, 101), false, "the old fence cannot hold it");
+    assert.equal(await store.finish("j10", 0, "succeeded", 101), false);
+
+    // The oldest job is cancelled, so the next claim takes the other one.
+    const claimed = await store.claim("w1", TTL, 102);
+    assert.equal(claimed?.jobId, "j20", "no worker claims a cancelled job");
+    assert.equal(await store.reap(102 + TTL), 1, "only the live lease is reaped");
+    assert.equal((await store.job("j10"))?.state, "cancelled");
+
+    const events = await store.events(0);
+    assert.deepEqual(
+      events.map((event) => event.kind),
+      ["job.queued", "job.queued", "cancelled", "job.leased", "lease.lost"],
+    );
+    assert.equal(events[2]?.detail, "the brief no longer matches the tree");
+  });
+});
+
+test("a_leased_job_cancelled_refuses_its_workers_hold_and_finish", async () => {
+  await withStore(async (store) => {
+    await store.enqueue(job("j10", 10));
+    const lease = await store.claim("w1", TTL, 100);
+    assert.ok(lease);
+
+    const result = await store.cancel("j10", null, 150);
+    assert.equal(result.kind, "cancelled");
+    assert.equal(result.kind === "cancelled" ? result.leaseEnded : null, true);
+    assert.equal(await store.lease("j10"), undefined, "the lease is gone");
+
+    assert.equal(await store.hold("j10", lease.fence, 160), false, "hold is refused");
+    assert.equal(await store.finish("j10", lease.fence, "succeeded", 160), false, "finish is refused");
+    const stored = await store.job("j10");
+    assert.equal(stored?.state, "cancelled");
+    assert.equal(stored?.fence, lease.fence + 1);
+    assert.equal((await store.events(0)).at(-1)?.kind, "cancelled", "a refusal appends nothing");
+  });
+});
+
+test("a_second_cancel_refuses_and_changes_no_row", async () => {
+  await withStore(async (store, path) => {
+    await store.enqueue(job("j10", 10));
+    await store.claim("w1", TTL, 100);
+    assert.equal((await store.cancel("j10", "first", 150)).kind, "cancelled");
+    const before = rowBytes(path, "j10");
+
+    const again = await store.cancel("j10", "second", 200);
+    assert.equal(again.kind, "terminal");
+    assert.equal(again.kind === "terminal" ? again.state : null, "cancelled");
+    assert.equal(rowBytes(path, "j10"), before, "the row, the lease and the log are unchanged");
+
+    const unknown = await store.cancel("nope", "third", 200);
+    assert.equal(unknown.kind, "unknown");
+    assert.equal(rowBytes(path, "j10"), before);
+  });
+});
+
+test("a_finished_job_is_terminal_and_cannot_be_cancelled", async () => {
+  await withStore(async (store, path) => {
+    await store.enqueue(job("j10", 10));
+    const lease = await store.claim("w1", TTL, 100);
+    assert.ok(lease);
+    assert.equal(await store.finish("j10", lease.fence, "succeeded", 150), true);
+    const before = rowBytes(path, "j10");
+
+    const result = await store.cancel("j10", "too late", 200);
+    assert.equal(result.kind, "terminal");
+    assert.equal(result.kind === "terminal" ? result.state : null, "succeeded");
+    assert.equal(rowBytes(path, "j10"), before);
+  });
+});

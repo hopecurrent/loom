@@ -75,6 +75,11 @@ NOT be claimable and MUST NOT be reaped.
 
 **`JOB-custody`.** Only a job in `leased` or `running` MAY accept a result.
 
+**`JOB-cancel`.** A cancel MUST move a job that is not terminal to `cancelled`,
+advance its fence, remove its lease, and append one `cancelled` event carrying
+the reason, in one transaction. A cancel of a terminal job MUST be refused and
+MUST change no row.
+
 **`JOB-transitions`.** The only transitions are:
 
 | from | to | cause |

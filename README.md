@@ -90,6 +90,7 @@ landed: the gate will not invent one.
 ./bin/loom claim   --worker=w1
 ./bin/loom hold    j1 --fence=1
 ./bin/loom done    j1 --fence=1
+./bin/loom cancel  j1 --reason="the brief no longer matches the tree"
 ./bin/loom reap              # take back every expired lease; run on a timer
 ./bin/loom leases            # who holds what right now
 ./bin/loom events            # the append-only record

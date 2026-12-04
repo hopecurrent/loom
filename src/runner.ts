@@ -75,8 +75,16 @@ export const DEFAULT_GIT_IDENTITY = "loom <loom@localhost>";
  */
 export const DEFAULT_USAGE_DIR = "var/usage";
 
-/** A run that has not finished by now is killed, process group and all. */
+/** A run that has not finished by now is stopped, process group and all. */
 export const DEFAULT_TIMEOUT_MS = 30 * 60_000;
+
+/**
+ * How long a stopped agent has to clean up before `SIGKILL`. A stop is a
+ * `SIGTERM` to the process group first: an agent that is told it is over can
+ * commit nothing, drop its locks and exit, where `SIGKILL` leaves the worktree
+ * to the next attempt's `rm -rf`.
+ */
+export const DEFAULT_STOP_GRACE_MS = 10_000;
 
 /**
  * The environment a child may inherit. Nothing else leaves the parent.
@@ -132,6 +140,10 @@ export interface AgentResult {
   exitCode: number | null;
   signal: NodeJS.Signals | null;
   timedOut: boolean;
+  /** `true` when the store refused a hold: the fence went stale, so custody moved. */
+  stopped: boolean;
+  /** How the agent was stopped, when it was: `SIGTERM` reached it, or `SIGKILL` followed. */
+  stopSignal: "SIGTERM" | "SIGKILL" | null;
   elapsedMs: number;
   /** What the agent reported it used, when it reported. The adapter reads it. */
   usage?: Usage;
@@ -188,6 +200,13 @@ export interface AgentOptions {
   logPath: string;
   env: Record<string, string>;
   timeoutMs: number;
+  /** How long a stopped agent has before `SIGKILL`, in ms. */
+  stopGraceMs?: number;
+  /**
+   * Aborting it stops the agent with the two-step kill, as the timeout does.
+   * The runner's own signal: the caller does not learn the reason here.
+   */
+  stop?: AbortSignal;
   now?: () => number;
 }
 
@@ -196,6 +215,8 @@ export interface RunOptions {
   env?: NodeJS.ProcessEnv;
   timeoutMs?: number;
   ttlMs?: number;
+  /** How long a stopped agent has before `SIGKILL`, in ms. Default: the environment, then 10 s. */
+  stopGraceMs?: number;
   project?: Project;
   sessionId?: string | null;
   kind?: RunKind;
@@ -266,6 +287,20 @@ export function timeoutFromEnvironment(env: NodeJS.ProcessEnv = process.env): nu
   const ms = Number(raw);
   if (!Number.isSafeInteger(ms)) {
     throw new ConfigurationError(`${name} is out of range: "${raw}"`);
+  }
+  return ms;
+}
+
+/** How long a stopped agent has before it is killed, from the environment. */
+export function stopGraceFromEnvironment(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.LOOM_STOP_GRACE_MS;
+  if (raw === undefined) return DEFAULT_STOP_GRACE_MS;
+  if (!/^\d+$/.test(raw)) {
+    throw new ConfigurationError(`LOOM_STOP_GRACE_MS must be a whole number of ms, got "${raw}"`);
+  }
+  const ms = Number(raw);
+  if (!Number.isSafeInteger(ms)) {
+    throw new ConfigurationError(`LOOM_STOP_GRACE_MS is out of range: "${raw}"`);
   }
   return ms;
 }
@@ -470,6 +505,29 @@ export function prepareWorktree(job: Job, options: PrepareOptions = {}): Prepare
   return { path, branch, repo };
 }
 
+/**
+ * Whether the command picks its own program, by naming an executable file and
+ * nothing else. Anything with a pipe, a sequence or an assignment needs the
+ * shell to read it, and `exec` would only be the first word.
+ */
+function commandSplits(command: string): boolean {
+  const trimmed = command.trim();
+  return /[|&;<>()$`]/.test(trimmed) || /\s/.test(trimmed);
+}
+
+/**
+ * Where the adapter keeps the child's usage report, beside the logs.
+ * dirname twice is the repository's `var/`, so only the last part is joined:
+ * `var/log/<id>.log` -> `var/usage/<id>.jsonl`.
+ */
+function usageFile(logPath: string): string {
+  return join(
+    dirname(dirname(logPath)),
+    basename(DEFAULT_USAGE_DIR),
+    `${basename(logPath, ".log")}.jsonl`,
+  );
+}
+
 /** Quote one argument for the shell the agent command runs under. */
 function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
@@ -486,9 +544,7 @@ export function runAgent(options: AgentOptions): Promise<AgentResult> {
   const logFd = openSync(options.logPath, "a");
   // The local adapter's own bookkeeping: a fresh, empty report each attempt, so
   // a retry never inherits an earlier attempt's numbers.
-  // dirname twice is the repository's `var/`, so only the last part is joined:
-  // `var/log/<id>.log` -> `var/usage/<id>.jsonl`.
-  const usagePath = join(dirname(dirname(options.logPath)), basename(DEFAULT_USAGE_DIR), `${basename(options.logPath, ".log")}.jsonl`);
+  const usagePath = usageFile(options.logPath);
   rmSync(usagePath, { force: true });
   mkdirSync(dirname(usagePath), { recursive: true });
   writeFileSync(usagePath, "");
@@ -497,8 +553,13 @@ export function runAgent(options: AgentOptions): Promise<AgentResult> {
     return { usage: reported.usage, usageNotes: reported.notes };
   };
   // AGENT_CMD is trusted configuration; the three arguments are the runner's
-  // and are quoted, so a job id or path cannot become shell syntax.
+  // and are quoted, so a job id or path cannot become shell syntax. An agent
+  // that is a script is started by name, so a stop reaches that process and not
+  // the shell the interpreter was started under: the interpreter's own trap runs
+  // before the shell's in that arrangement, and a stop would then be quiet.
+  const direct = commandSplits(options.command) ? [] : ["exec"];
   const commandLine = [
+    ...direct,
     options.command,
     shellQuote(options.worktree),
     shellQuote(options.task),
@@ -522,6 +583,8 @@ export function runAgent(options: AgentOptions): Promise<AgentResult> {
         exitCode: null,
         signal: null,
         timedOut: false,
+        stopped: false,
+        stopSignal: null,
         elapsedMs: now() - started,
         ...readReport(),
       });
@@ -530,20 +593,69 @@ export function runAgent(options: AgentOptions): Promise<AgentResult> {
 
     let done = false;
     let timedOut = false;
+    let stopped = false;
+    let stopSignal: "SIGTERM" | "SIGKILL" | null = null;
     let timer: NodeJS.Timeout | undefined;
+    let graceTimer: NodeJS.Timeout | undefined;
+    const graceMs = options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS;
 
     const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
       if (done) return;
       done = true;
       if (timer !== undefined) clearTimeout(timer);
+      options.stop?.removeEventListener("abort", onStop);
+      // A `SIGKILL` still owed is sent when the grace timer fires, even though
+      // the run has settled: it is for whatever the agent started and left
+      // behind in the group. The timer is unref'd, so a process that is exiting
+      // does not wait for it.
+      graceTimer?.unref();
       closeSync(logFd);
       settle({
         exitCode: code,
         signal,
         timedOut,
+        stopped,
+        stopSignal,
         elapsedMs: now() - started,
         ...readReport(),
       });
+    };
+
+    /**
+     * Stop the agent's process group in two steps: `SIGTERM` so it can clean
+     * up, then `SIGKILL` once the grace has passed and it is still there.
+     */
+    const stop = (why: string): void => {
+      if (done || stopped) return;
+      stopped = true;
+      stopSignal = "SIGTERM";
+      appendLog(options.logPath, `loom: ${why}; SIGTERM to process group`);
+      signalProcessGroup(child, "SIGTERM");
+      if (graceMs <= 0) {
+        stopSignal = "SIGKILL";
+        appendLog(options.logPath, "loom: no grace; SIGKILL to process group");
+        killProcessGroup(child);
+        return;
+      }
+      graceTimer = setTimeout(() => {
+        if (done) {
+          // The run is settled. Whatever is still in the group is killed late,
+          // and said in the group's own place: the run's log is closed.
+          killProcessGroup(child);
+          return;
+        }
+        stopSignal = "SIGKILL";
+        appendLog(
+          options.logPath,
+          `loom: still running ${graceMs} ms after SIGTERM; SIGKILL to process group`,
+        );
+        killProcessGroup(child);
+      }, graceMs);
+      graceTimer.unref();
+    };
+
+    const onStop = (): void => {
+      stop("the hold was refused; the fence is stale, so the job is no longer ours");
     };
 
     child.once("error", (error) => {
@@ -554,17 +666,35 @@ export function runAgent(options: AgentOptions): Promise<AgentResult> {
 
     if (options.timeoutMs > 0) {
       timer = setTimeout(() => {
-        if (done) return;
+        if (done || stopped) return;
         timedOut = true;
-        appendLog(
-          options.logPath,
-          `loom: timed out after ${options.timeoutMs} ms; killing process group`,
-        );
-        killProcessGroup(child);
+        stop(`timed out after ${options.timeoutMs} ms`);
       }, options.timeoutMs);
       timer.unref();
     }
+
+    if (options.stop !== undefined) {
+      if (options.stop.aborted) onStop();
+      else options.stop.addEventListener("abort", onStop, { once: true });
+    }
   });
+}
+
+/** Send `signal` to the child's process group; fall back to the child alone. */
+function signalProcessGroup(child: ChildProcess, signal: NodeJS.Signals): void {
+  const pid = child.pid;
+  if (pid === undefined) return;
+  try {
+    process.kill(-pid, signal);
+    return;
+  } catch {
+    // Not a group leader, or already gone: try the child itself.
+  }
+  try {
+    child.kill(signal);
+  } catch {
+    // Already dead: the close event will settle the run.
+  }
 }
 
 /** SIGKILL the child's process group; fall back to the child alone. */
@@ -725,8 +855,13 @@ export async function runJob(
     exitCode: null,
     signal: null,
     timedOut: false,
+    stopped: false,
+    stopSignal: null,
     elapsedMs: 0,
   };
+  // Aborted when the store refuses a hold: the job is no longer ours, so the
+  // agent is stopped at the next heartbeat rather than at its timeout.
+  const stop = new AbortController();
   let error: string | null = null;
   let reason: FailureReason | null = null;
 
@@ -770,6 +905,7 @@ export async function runJob(
       LOOM_TASK: job.task,
       LOOM_WORKTREE: prepared.path,
       LOOM_LOG: logPath,
+      LOOM_USAGE_FILE: usageFile(logPath),
       CARGO_TARGET_DIR: join(worktreeRoot, `${job.id}.target`),
       CARGO_INCREMENTAL: "0",
     }, home);
@@ -780,7 +916,10 @@ export async function runJob(
         void options.jobs
           ?.hold(job.id, lease.fence, now(), ttlMs)
           .then((held) => {
-            if (!held) appendLog(logPath, "loom: hold refused; the fence is stale");
+            if (!held && !stop.signal.aborted) {
+              appendLog(logPath, "loom: hold refused; the fence is stale");
+              stop.abort();
+            }
           });
       }, every);
       holdTimer.unref();
@@ -793,6 +932,8 @@ export async function runJob(
       logPath,
       env: childEnv,
       timeoutMs,
+      stopGraceMs: options.stopGraceMs ?? stopGraceFromEnvironment(env),
+      stop: stop.signal,
       now,
     });
   } catch (caught) {
@@ -811,8 +952,14 @@ export async function runJob(
   const elapsedMs = Math.max(1, endedAt - startedAt);
   appendLog(
     logPath,
-    `loom: exit ${agent.exitCode ?? "none"} signal ${agent.signal ?? "none"} timedOut=${agent.timedOut} elapsedMs=${elapsedMs}`,
+    `loom: exit ${agent.exitCode ?? "none"} signal ${agent.signal ?? "none"} timedOut=${agent.timedOut} stopped=${agent.stopped} elapsedMs=${elapsedMs}`,
   );
+  if (agent.stopped) {
+    appendLog(
+      logPath,
+      `loom: the agent was stopped with ${agent.stopSignal}; its ledger row is still written`,
+    );
+  }
 
   let outcome: "succeeded" | "failed" =
     error === null && !agent.timedOut && agent.exitCode === 0 ? "succeeded" : "failed";
