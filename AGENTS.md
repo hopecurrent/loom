@@ -38,7 +38,7 @@ explains the shape and why. `plan/` says what to build next and in what order;
 ./bin/loom cancel ID [--reason=TEXT]
 ./bin/loom reap
 ./bin/loom-worker [--loop]         # a worker: claim one job and run it
-./bin/loom land <branch>          # not on this repository while it grows
+./bin/loom land <branch>          # the gate: read main, test the merge, push it
 ./bin/loom issue check FILE...
 ./bin/loom weaver start --issues=a,b,c
 ./bin/loom cost report

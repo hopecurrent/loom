@@ -22,6 +22,23 @@ The broker works today. Drive a job by hand:
 
 The store is `var/loom.db`, created in the checkout.
 
+## A checkout the lander pushes to
+
+`loom land` merges `main` into a branch, runs the checks, and pushes the
+result to `main` on the remote. When that remote is a working checkout with
+`main` checked out rather than a bare repository, git refuses the push by
+default, because the push would move `main` ahead of the files in the
+tree.
+
+Set the checkout to take the push and move its working tree with it:
+
+    git -C ~/hopecurrent/loom config receive.denyCurrentBranch updateInstead
+
+With `updateInstead` the push lands, `main` moves, and the files in the tree
+are the ones the checks saw. Without it the land is refused as
+`push-refused`, and nothing moves. The setting lives in the checkout's own
+config, not in the tree, so it is set once per checkout and never committed.
+
 ## Not here yet
 
 The runner, the land, and the `.loom/checks` gate come next. `run`, `land`, `pr`,

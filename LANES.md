@@ -42,7 +42,7 @@ A lane opens, starts and closes with a commit that changes its row
 | 0040 | the weaver tick, one pass that a timer calls | session | waiting | 0039 | — | `plan/issues/0040-the-weaver-tick.md` |
 | 0041 | a green fix lands | session | waiting | 0040 | — | `plan/issues/0041-a-green-fix-lands.md` |
 | 0042 | spending caps for a run, a day, and the models allowed | session | waiting | 0034 | — | `plan/issues/0042-spending-caps.md` |
-| 0043 | loom lands loom | session | open | — | — | `plan/issues/0043-loom-lands-loom.md` |
+| 0043 | loom lands loom | session | in progress | — | job/0043 | `plan/issues/0043-loom-lands-loom.md` |
 | 0044 | after a land, the worktree goes and a conflict heals | session | waiting | 0041 | — | `plan/issues/0044-after-a-land.md` |
 | 0014 | where a session works: a worktree, and a hook that refuses the primary one | session | done | none | main | `plan/issues/0014-where-a-session-works.md` |
 | 0015 | the bar survives the desk: a lane row closes when its branch merges, and a run's work dir stays out of both | session | done | — | main | `plan/issues/0015-the-bar-survives-the-desk.md` |
