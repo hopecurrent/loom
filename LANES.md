@@ -36,7 +36,7 @@ A lane opens, starts and closes with a commit that changes its row
 | 0034 | cancel a job, and stop the run that holds it | session | done | — | main | `plan/issues/0034-cancel-a-job.md` |
 | 0035 | loom keeps its state outside the source tree | session | waiting | 0042 | — | `plan/issues/0035-state-outside-the-tree.md` |
 | 0036 | the agent runs in a container | session | waiting | 0034, 0035 | — | `plan/issues/0036-the-agent-runs-in-a-container.md` |
-| 0037 | the Amended line passes the prose check | session | open | — | — | `plan/issues/0037-the-amended-line-passes-the-prose-check.md` |
+| 0037 | the Amended line passes the prose check | session | waiting | — | `job/0037` | `plan/issues/0037-the-amended-line-passes-the-prose-check.md` |
 | 0038 | the land tests clean up after git finishes | session | open | — | — | `plan/issues/0038-the-land-test-cleans-up-after-git.md` |
 | 0039 | the approved port, and its first adapter | session | open | — | — | `plan/issues/0039-the-approved-port.md` |
 | 0040 | the weaver tick, one pass that a timer calls | session | waiting | 0039 | — | `plan/issues/0040-the-weaver-tick.md` |

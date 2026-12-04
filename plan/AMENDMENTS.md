@@ -36,7 +36,7 @@ status: applied
 ## The issue says so at its top
 
 Each affected issue gains one line among its first twelve:
-`Amended: NNNN-….md — what changed`. One line, never a rewrite, so the reader of
+`Amended: NNNN-….md—what changed`. One line, never a rewrite, so the reader of
 the issue meets the delta where the old truth sits.
 
 ## The check
