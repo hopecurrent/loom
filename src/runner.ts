@@ -52,7 +52,7 @@ import { PRICES, resolveRate } from "./prices.ts";
 import type { Rate, RateKind } from "./prices.ts";
 import { DEFAULT_DB, Store } from "./store.ts";
 import type { Jobs } from "./store.ts";
-import { parseDayCap } from "./worker.ts";
+import { parseDayCap, parseModelsAllowed } from "./worker.ts";
 
 /** One worktree per run, named by job id. */
 export const DEFAULT_WORKTREES_DIR = "var/worktrees";
@@ -479,6 +479,42 @@ export function runCapFromEnvironment(env: NodeJS.ProcessEnv = process.env): num
     );
   }
   return cap;
+}
+
+/**
+ * A model id as the rates table and `AGENT_CMD` write it: the agent leaves out
+ * the provider prefix (`deepseek-v4.1-flash-1017`), and a job may name either
+ * form. Two ids that name one model compare equal.
+ */
+export function bareModel(id: string): string {
+  const trimmed = id.trim();
+  return trimmed.includes("/") ? trimmed.slice(trimmed.lastIndexOf("/") + 1) : trimmed;
+}
+
+/**
+ * Why a job's model may not run on this worker, or `null` when it may. A job
+ * that names no model runs `LOOM_MODEL`, which the worker's own preflight has
+ * already checked. A job that names one must be inside `LOOM_MODELS_ALLOWED`:
+ * the deployment states what a worker may run, and a job is a caller's word,
+ * so a model outside the list is refused before the run spends a token.
+ */
+export function modelRefusal(job: Model, modelsAllowed: string | undefined): string | null {
+  const model = (job.model ?? "").trim();
+  if (model === "") return null;
+  const allowed = parseModelsAllowed(modelsAllowed);
+  if (allowed.length === 0) {
+    return `LOOM_MODELS_ALLOWED is required: a job that names a model runs only the models the deployment allows`;
+  }
+  const bare = bareModel(model);
+  const permitted = allowed.some((entry) => entry === model || bareModel(entry) === bare);
+  return permitted
+    ? null
+    : `model ${model} is not in LOOM_MODELS_ALLOWED (${allowed.join(", ")}): a job runs only the models the deployment allows`;
+}
+
+/** The part of a job `modelRefusal` reads. */
+interface Model {
+  model: string | null;
 }
 
 /**
@@ -1008,6 +1044,8 @@ export async function runJob(
   const stop = new AbortController();
   let error: string | null = null;
   let reason: FailureReason | null = null;
+  // The model the job names, or "" when it names none and runs `LOOM_MODEL`.
+  let jobModel = "";
   // What the agent is handed: the job's task as it stands, or, when the job
   // names an input commit, the file at that path inside the worktree.
   let taskPath = job.task;
@@ -1023,6 +1061,13 @@ export async function runJob(
     if (capMicroUsd > 0) {
       appendLog(logPath, `loom: run cap ${capMicroUsd} micro-USD (LOOM_RUN_CAP_USD)`);
     }
+    // The model this job runs. A job that names none runs LOOM_MODEL, which the
+    // worker's preflight has checked; one that names a model outside
+    // LOOM_MODELS_ALLOWED is refused here, before the worktree is made.
+    jobModel = (job.model ?? "").trim();
+    const refusal = modelRefusal(job, env.LOOM_MODELS_ALLOWED);
+    if (refusal !== null) throw new ConfigurationError(refusal);
+    if (jobModel !== "") appendLog(logPath, `loom: model ${jobModel} (the job names it)`);
     prepared = prepareWorktree(job, {
       cwd,
       worktreesDir: worktreeRoot,
@@ -1049,7 +1094,13 @@ export async function runJob(
     const identity = gitIdentity(env.LOOM_GIT_IDENTITY);
     appendLog(logPath, `loom: home ${home} commits as ${identity.name} <${identity.email}>`);
 
+    // A job that names a model runs on it. The model reaches the agent the way
+    // the worker tells it: `LOOM_JOB_MODEL` carries the job's model into the
+    // child's environment, and the agent command the deployment set reads it in
+    // place of `LOOM_MODEL`. With no model on the job the variable is empty and
+    // the deployment's model stands, which is the rule older callers rely on.
     const childEnv = agentEnvironment(env, {
+      ...(jobModel === "" ? {} : { LOOM_JOB_MODEL: jobModel }),
       GIT_AUTHOR_NAME: identity.name,
       GIT_AUTHOR_EMAIL: identity.email,
       GIT_COMMITTER_NAME: identity.name,
@@ -1158,6 +1209,22 @@ export async function runJob(
   for (const note of agent.usageNotes ?? []) appendLog(logPath, note);
   if (agent.usage === undefined) appendLog(logPath, "loom: usage: the run reported none");
   const usage = agent.usage;
+
+  // The model the job names is the model that ran. Usage names the model the
+  // provider answered with, so a difference is a deployment that ran something
+  // other than what the caller asked for: the run fails for `configuration`,
+  // and the log says both ids.
+  if (jobModel !== "" && usage !== undefined && usage.model !== null) {
+    const ran = bareModel(usage.model);
+    if (ran !== bareModel(jobModel)) {
+      reason = "configuration";
+      outcome = "failed";
+      const message =
+        `the job names model ${jobModel}; the run reported ${usage.model}`;
+      error = message;
+      appendLog(logPath, `loom: configuration: ${message}`);
+    }
+  }
 
   let ledgerRunId: string | null = null;
   let ledgerError: string | null = null;

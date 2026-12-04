@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
-// A store made before 0062 has a `jobs` table with no `input_commit`, and
-// `CREATE TABLE IF NOT EXISTS` leaves it that way. Opening it must add the
-// column, so an enqueue works and the rows already there still read. Opening
-// it a second time changes nothing.
+// A store made before 0062 has a `jobs` table with no `input_commit`, and one
+// made before 0063 has none named `model`; `CREATE TABLE IF NOT EXISTS` leaves
+// it that way. Opening it must add the columns, so an enqueue works and the
+// rows already there still read. Opening it a second time changes nothing.
 //
 // `ADDED_JOB_COLUMNS` in `src/store.ts` is the list; a later issue that adds a
 // column to `jobs` adds it here.
@@ -15,7 +15,10 @@ import test from "node:test";
 import { Store } from "../src/store.ts";
 import type { JobInput } from "../src/store.ts";
 
-/** The `jobs` table as it stood before 0062: every column but `input_commit`. */
+/**
+ * The `jobs` table as it stood before 0062: every column but `input_commit`.
+ * 0063's `model` is added at open too, so one old table proves both.
+ */
 const OLD_JOBS = `
 CREATE TABLE jobs (
   id           TEXT    PRIMARY KEY,
@@ -75,11 +78,12 @@ function oldStore(dir: string): string {
   return path;
 }
 
-test("an older store gains the column, and enqueues", async () => {
+test("an older store gains the columns, and enqueues", async () => {
   const dir = mkdtempSync(join(tmpdir(), "loom-upgrade-"));
   try {
     const path = oldStore(dir);
     assert.ok(!columns(path).includes("input_commit"));
+    assert.ok(!columns(path).includes("model"), "0063's column is absent too");
 
     const store = Store.open(path);
     try {
@@ -88,13 +92,16 @@ test("an older store gains the column, and enqueues", async () => {
       const added = await store.job("new");
       assert.equal(old?.id, "old");
       assert.equal(old?.inputCommit, null);
+      assert.equal(old?.model, null, "an older row names no model");
       assert.equal(added?.id, "new");
       assert.equal(added?.inputCommit, null);
+      assert.equal(added?.model, null);
     } finally {
       store.close();
     }
 
     assert.ok(columns(path).includes("input_commit"));
+    assert.ok(columns(path).includes("model"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
