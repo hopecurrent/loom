@@ -23,6 +23,7 @@ function config(overrides: Record<string, unknown> = {}) {
     auth: { openrouter: { type: "api_key", key: WORKER } },
     ownerKey: OWNER,
     dayCapUsd: "25.00",
+    runCapUsd: "0.50",
     ...overrides,
   } as Parameters<typeof workerPreflight>[0];
 }
@@ -100,6 +101,7 @@ function runCheck(agentDir: string): number {
         LOOM_MODEL: "deepseek/deepseek-v4.1-flash-1017",
         LOOM_MODELS_ALLOWED: "deepseek/deepseek-v4.1-flash-1017",
         LOOM_DAY_CAP_USD: "25.00",
+        LOOM_RUN_CAP_USD: "0.50",
       },
       stdio: "pipe",
     });

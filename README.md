@@ -23,6 +23,7 @@ should not learn the caller's vocabulary.
 | store | `src/store.ts` | the `Jobs` need and its SQLite adapter: the one transaction that takes custody. |
 | command line | `bin/loom`, `src/cli.ts` | enqueue, claim, hold, done, fail, reap, leases, events. |
 | ledger | `src/ledger.ts`, `src/cost.ts` | what a run cost, from the first dollar. |
+| runner | `src/runner.ts` | one job, one worktree, one log, and the most one run may cost. |
 | thread | `src/core/thread.ts`, `src/thread.ts` | one approved issue on one target, from approval to `main`. |
 | needs | `design/needs.md` | what the core needs, and what supplies each one. |
 | plan | `plan/` | the goal, the briefs, and the land protocol. `LANES.md` says what is open. |
@@ -153,6 +154,19 @@ LOOM_MODELS_ALLOWED=deepseek/deepseek-v4.1-flash-1017 LOOM_DAY_CAP_USD=25.00 ./b
 `loom worker day` prints the day's spend against the cap, and exits 3 at or over
 it: that is the question the worker asks before a run, and a person can ask it
 of the same ledger.
+
+One run also stops at its own cap. `LOOM_RUN_CAP_USD` is the most one run may
+cost, and it is required: a worker started without it refuses to start and
+exits 2. At each hold the runner prices the run's usage file, the lines the
+agent script appended as each reply arrived, and at or over the cap it stops
+the agent with the stop it gives a stale fence: `SIGTERM` to the process group,
+then `SIGKILL`. The run is `failed` with the reason `over-budget`, its ledger
+row holds what it spent, and it queues no fix task: the next attempt would
+start where this one stopped and pass the same cap.
+
+```sh
+LOOM_DAY_CAP_USD=25.00 LOOM_RUN_CAP_USD=0.50 ./bin/loom-worker
+```
 
 ## Where to start
 

@@ -64,6 +64,16 @@ if [ -z "$day_cap" ]; then
   exit 2
 fi
 
+# A run stops at its own cap. `LOOM_RUN_CAP_USD` is the most one run may cost,
+# and the runner prices the run's usage file at each hold. A worker with none
+# runs until the agent ends or the timeout takes it, whatever it spends, so an
+# unset cap refuses the worker.
+run_cap="${LOOM_RUN_CAP_USD:-}"
+if [ -z "$run_cap" ]; then
+  echo "loom-worker: LOOM_RUN_CAP_USD is required: the most one run may cost" >&2
+  exit 2
+fi
+
 thinking="${LOOM_THINKING:-off}"
 agent_dir="${LOOM_AGENT_DIR:-$root/var/agent}"
 idle_ms="${LOOM_IDLE_MS:-15000}"

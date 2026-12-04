@@ -59,6 +59,7 @@ for (const name of [
   "LOOM_MODEL",
   "LOOM_MODELS_ALLOWED",
   "LOOM_DAY_CAP_USD",
+  "LOOM_RUN_CAP_USD",
   "LOOM_THINKING",
   "LOOM_AGENT_DIR",
   "LOOM_OWNER_AUTH",
@@ -144,6 +145,8 @@ function workerEnv(dir: string, agent: string, extra: NodeJS.ProcessEnv = {}): N
     LOOM_MODELS_ALLOWED: "deepseek/deepseek-v4.1-flash-1017,deepseek/deepseek-v4-pro",
     // A worker states the most all runs may cost in one UTC day.
     LOOM_DAY_CAP_USD: "25.00",
+    // The most one run may cost, and the reason a run over it fails.
+    LOOM_RUN_CAP_USD: "0.50",
     LOOM_AGENT_DIR: agentDir,
     LOOM_OWNER_AUTH: ownerAuth,
     ...extra,

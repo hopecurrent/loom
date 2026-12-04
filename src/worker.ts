@@ -11,9 +11,10 @@
  *  - its model is one the deployment allows and loom can price. A model
  *    outside `LOOM_MODELS_ALLOWED`, or one with no rate in the rates table,
  *    cannot be capped, so it is refused before the first token.
- *  - it has a day cap. `LOOM_DAY_CAP_USD` is the most all runs may cost in one
- *    UTC day, and a worker with no cap spends the month's credits in an
- *    afternoon, which is what happened on 3 Dec.
+ *  - it has a day cap, and a run cap. `LOOM_DAY_CAP_USD` is the most all runs
+ *    may cost in one UTC day, and `LOOM_RUN_CAP_USD` the most one run may cost.
+ *    A worker with neither spends the month's credits in an afternoon, which is
+ *    what happened on 3 Dec.
  *
  * The rules here are pure functions of the strings and the clock handed to
  * them; the command line reads the environment and the ledger and prints what
@@ -40,6 +41,8 @@ export interface WorkerConfig {
   ownerKey: string | undefined;
   /** `LOOM_DAY_CAP_USD`, as written, or undefined when unset. */
   dayCapUsd?: string | undefined;
+  /** `LOOM_RUN_CAP_USD`, as written, or undefined when unset. */
+  runCapUsd?: string | undefined;
 }
 
 /** The problems that would make a worker bill or run as the owner. */
@@ -53,6 +56,17 @@ export function workerPreflight(config: WorkerConfig): string[] {
       config.dayCapUsd === undefined || config.dayCapUsd.trim() === ""
         ? "LOOM_DAY_CAP_USD is required: the most all runs may cost in one UTC day"
         : `LOOM_DAY_CAP_USD must be dollars with at most 6 decimals, got ${JSON.stringify(config.dayCapUsd)}`,
+    );
+  }
+
+  // The day's cap holds every run together; the run's cap holds one run. A day
+  // of capped runs is still a day of runs that each spend to their cap, and one
+  // run on 3 Dec spent $0.49 in ten minutes and had not finished.
+  if (parseRunCap(config.runCapUsd) === undefined) {
+    problems.push(
+      config.runCapUsd === undefined || config.runCapUsd.trim() === ""
+        ? "LOOM_RUN_CAP_USD is required: the most one run may cost"
+        : `LOOM_RUN_CAP_USD must be dollars with at most 6 decimals, got ${JSON.stringify(config.runCapUsd)}`,
     );
   }
 
@@ -133,6 +147,16 @@ export function parseDayCap(value: string | undefined): number | undefined {
   const fraction = Number((match[2] ?? "").padEnd(6, "0"));
   const micros = whole * MICRO_PER_USD + fraction;
   return Number.isSafeInteger(micros) ? micros : undefined;
+}
+
+/**
+ * A run's cap in dollars, as integer micro-USD. The same reading as a day's:
+ * unset, blank, or not a plain decimal of at most 6 places is not a cap. A run's
+ * cap is read by the deployment here, before a token, and by the runner at each
+ * hold (`runCapFromEnvironment`, `src/runner.ts`).
+ */
+export function parseRunCap(value: string | undefined): number | undefined {
+  return parseDayCap(value);
 }
 
 /**
@@ -244,6 +268,7 @@ export function workerCommand(argv: readonly string[], deps: WorkerDeps): number
     provider,
     ownerKey: ownerKeyOf(ownerAuth, provider),
     dayCapUsd: deps.env.LOOM_DAY_CAP_USD,
+    runCapUsd: deps.env.LOOM_RUN_CAP_USD,
   });
   if (problems.length > 0) {
     for (const problem of problems) deps.err(`loom worker check: ${problem}`);

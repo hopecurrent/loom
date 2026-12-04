@@ -134,9 +134,9 @@ export function failureFromLand(
 
 /**
  * A failed run as a `Failure`, or `undefined` for a run that succeeded or that
- * failed for a configuration reason. The
- * output is the run's log; the head is the run's branch, or the job's base if
- * the run left none.
+ * failed for a reason no attempt settles: a configuration the deployment got
+ * wrong, or a run that passed its own cap. The output is the run's log; the
+ * head is the run's branch, or the job's base if the run left none.
  */
 export function failureFromRun(
   outcome: RunOutcome,
@@ -145,7 +145,11 @@ export function failureFromRun(
 ): Failure | undefined {
   if (outcome.outcome === "succeeded") return undefined;
   // A failure the deployment caused is not work: no task, no attempt spent.
-  if (outcome.reason === "configuration") return undefined;
+  // Nor is a run that passed its cap: the next attempt starts where this one
+  // stopped, spends the same way, and passes the same cap.
+  if (outcome.reason === "configuration" || outcome.reason === "over-budget") {
+    return undefined;
+  }
   let output: string;
   try {
     output = readFileSync(outcome.logPath, "utf8");

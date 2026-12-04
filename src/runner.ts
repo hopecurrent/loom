@@ -7,6 +7,11 @@
  * environment, captures stdout and stderr in `var/log/<id>.log`, and reports the
  * exit code as the outcome. A timeout kills the child's whole process group.
  *
+ * A run also has a price: `LOOM_RUN_CAP_USD` is the most one run may cost, and
+ * at each hold the runner prices what the run has reported so far. Over the cap
+ * the agent is stopped with the same two-step stop, and the run fails for the
+ * reason `over-budget`.
+ *
  * This file also holds the local adapter: it decides how to run the agent, so it
  * is the only place that knows what the child's command line, environment, log
  * and usage report look like. The use case above it receives an `AgentResult`
@@ -39,11 +44,15 @@ import type { Job, Lease } from "./core/index.ts";
 import { DEFAULT_FIX_DB, failureFromLand, failureFromRun, FixDb, onFailure } from "./fix.ts";
 import type { Failure, FixResult } from "./fix.ts";
 import type { LandResult } from "./land.ts";
-import { CostError } from "./cost.ts";
+import { CostError, estimate } from "./cost.ts";
+import type { Measured } from "./cost.ts";
 import { Ledger } from "./ledger.ts";
 import type { Project, RunKind } from "./ledger.ts";
+import { PRICES, resolveRate } from "./prices.ts";
+import type { Rate, RateKind } from "./prices.ts";
 import { DEFAULT_DB, Store } from "./store.ts";
 import type { Jobs } from "./store.ts";
+import { parseDayCap } from "./worker.ts";
 
 /** One worktree per run, named by job id. */
 export const DEFAULT_WORKTREES_DIR = "var/worktrees";
@@ -85,6 +94,13 @@ export const DEFAULT_TIMEOUT_MS = 30 * 60_000;
  * to the next attempt's `rm -rf`.
  */
 export const DEFAULT_STOP_GRACE_MS = 10_000;
+
+/**
+ * How often the run's cap prices what the agent has reported, when there is no
+ * hold to give an interval: a few times a second, so a reply's overshoot is
+ * small and pricing the file is not itself the work.
+ */
+export const DEFAULT_CAP_POLL_MS = 300;
 
 /**
  * The environment a child may inherit. Nothing else leaves the parent.
@@ -133,8 +149,12 @@ export class ConfigurationError extends RunnerError {
   }
 }
 
-/** Why a run failed, when the reason is not the agent's work. */
-export type FailureReason = "configuration";
+/**
+ * Why a run failed, when the reason is not the agent's work. `configuration` is
+ * a setting that names nothing; `over-budget` is a run that passed
+ * `LOOM_RUN_CAP_USD`, which no attempt by the same agent settles.
+ */
+export type FailureReason = "configuration" | "over-budget";
 
 export interface AgentResult {
   exitCode: number | null;
@@ -144,6 +164,8 @@ export interface AgentResult {
   stopped: boolean;
   /** How the agent was stopped, when it was: `SIGTERM` reached it, or `SIGKILL` followed. */
   stopSignal: "SIGTERM" | "SIGKILL" | null;
+  /** `true` when the run's own cap stopped it: it passed `LOOM_RUN_CAP_USD`. */
+  overBudget?: boolean;
   elapsedMs: number;
   /** What the agent reported it used, when it reported. The adapter reads it. */
   usage?: Usage;
@@ -202,6 +224,10 @@ export interface AgentOptions {
   timeoutMs: number;
   /** How long a stopped agent has before `SIGKILL`, in ms. */
   stopGraceMs?: number;
+  /** The most the run may cost, in micro-USD. Over it the run is stopped. */
+  capMicroUsd?: number;
+  /** How often the cap prices the usage file, in ms. The hold interval. */
+  capEveryMs?: number;
   /**
    * Aborting it stops the agent with the two-step kill, as the timeout does.
    * The runner's own signal: the caller does not learn the reason here.
@@ -217,6 +243,8 @@ export interface RunOptions {
   ttlMs?: number;
   /** How long a stopped agent has before `SIGKILL`, in ms. Default: the environment, then 10 s. */
   stopGraceMs?: number;
+  /** The most one run may cost, in micro-USD. Default: `LOOM_RUN_CAP_USD`; `0` stops nothing. */
+  capMicroUsd?: number;
   project?: Project;
   sessionId?: string | null;
   kind?: RunKind;
@@ -388,6 +416,77 @@ export function readUsage(path: string): { usage: Usage | undefined; notes: stri
     lines += 1;
   }
   return { usage: lines === 0 ? undefined : usage, notes };
+}
+
+/** The rates a spend is priced at: a kind and a model in, a rate or nothing out. */
+export type Rates = (kind: RateKind, model: string | null) => Rate | undefined;
+
+/**
+ * What the run has spent so far, in micro-USD, from what it has reported. This
+ * is the same price the ledger writes for the run's one row: the tokens at the
+ * rates table's token rates, and no compute, because a run on the desk has no
+ * provisioned shape. `undefined` when nothing has been reported yet, or when a
+ * model that has spent tokens has no rate: loom never estimates a price.
+ *
+ * `rates` is the ledger's own lookup, so a cap read while the run goes on and
+ * the row written when it ends are priced by one table. With none, the shipped
+ * rates on the run's own date.
+ */
+export function runCostMicros(
+  usage: Usage | undefined,
+  rates?: Rates,
+  date: string = new Date().toISOString().slice(0, 10),
+): number | undefined {
+  if (usage === undefined) return undefined;
+  if (usage.tokensIn + usage.tokensOut + usage.tokensCached + usage.tokensCacheWrite === 0) {
+    return undefined;
+  }
+  const measured: Measured = {
+    sandboxMs: 0,
+    cpuMs: null,
+    vcpuMilli: 0,
+    mib: 0,
+    diskMb: 0,
+    model: usage.model,
+    tokensIn: usage.tokensIn,
+    tokensOut: usage.tokensOut,
+    tokensCached: usage.tokensCached,
+    tokensCacheWrite: usage.tokensCacheWrite,
+  };
+  try {
+    return estimate(measured, rates ?? ((kind, model) => resolveRate(PRICES, kind, model, date)))
+      .microUsd;
+  } catch (caught) {
+    // A model with no rate is a configuration fault the run's own row reports.
+    // It is not a spend this clock can see, so it is not a reason to stop.
+    if (caught instanceof CostError) return undefined;
+    throw caught;
+  }
+}
+
+/**
+ * The most one run may cost, in micro-USD, from `LOOM_RUN_CAP_USD`. Dollars and
+ * whole micros are the same scale, so `parseDayCap` reads both: a run cap of
+ * `0.50` is 500000, and a worker's day cap of `25.00` is 25000000.
+ */
+export function runCapFromEnvironment(env: NodeJS.ProcessEnv = process.env): number {
+  const raw = env.LOOM_RUN_CAP_USD;
+  if (raw === undefined) return 0;
+  const cap = parseDayCap(raw);
+  if (cap === undefined) {
+    throw new ConfigurationError(
+      `LOOM_RUN_CAP_USD must be dollars with at most 6 decimals, got "${raw}"`,
+    );
+  }
+  return cap;
+}
+
+/**
+ * Whether a run's spend has passed its cap. Inclusive, as the day's cap is: at
+ * the cap the next dollar is already committed, so a run at its cap stops.
+ */
+export function runCapPassed(spentMicroUsd: number, capMicroUsd: number): boolean {
+  return spentMicroUsd >= capMicroUsd;
 }
 
 function appendLog(path: string, line: string): void {
@@ -594,8 +693,10 @@ export function runAgent(options: AgentOptions): Promise<AgentResult> {
     let done = false;
     let timedOut = false;
     let stopped = false;
+    let overBudget = false;
     let stopSignal: "SIGTERM" | "SIGKILL" | null = null;
     let timer: NodeJS.Timeout | undefined;
+    let capTimer: NodeJS.Timeout | undefined;
     let graceTimer: NodeJS.Timeout | undefined;
     const graceMs = options.stopGraceMs ?? DEFAULT_STOP_GRACE_MS;
 
@@ -603,7 +704,16 @@ export function runAgent(options: AgentOptions): Promise<AgentResult> {
       if (done) return;
       done = true;
       if (timer !== undefined) clearTimeout(timer);
+      if (capTimer !== undefined) clearTimeout(capTimer);
       options.stop?.removeEventListener("abort", onStop);
+      // What the run had spent when it ended, from the same file the row is
+      // priced from: a stopped run's log says what it cost.
+      if (options.capMicroUsd !== undefined && options.capMicroUsd > 0) {
+        const spent = runCostMicros(readUsage(usagePath).usage, rates);
+        if (spent !== undefined) {
+          appendLog(options.logPath, `loom: spend ${spent} micro-USD of the run cap ${options.capMicroUsd}`);
+        }
+      }
       // A `SIGKILL` still owed is sent when the grace timer fires, even though
       // the run has settled: it is for whatever the agent started and left
       // behind in the group. The timer is unref'd, so a process that is exiting
@@ -616,6 +726,7 @@ export function runAgent(options: AgentOptions): Promise<AgentResult> {
         timedOut,
         stopped,
         stopSignal,
+        overBudget,
         elapsedMs: now() - started,
         ...readReport(),
       });
@@ -676,6 +787,39 @@ export function runAgent(options: AgentOptions): Promise<AgentResult> {
     if (options.stop !== undefined) {
       if (options.stop.aborted) onStop();
       else options.stop.addEventListener("abort", onStop, { once: true });
+    }
+
+    // The rate table the ledger prices this run's row with: the shipped rates,
+    // read on the run's date, so the cap and the row agree to the micro.
+    const rates: Rates = (kind, model) =>
+      resolveRate(PRICES, kind, model, new Date(started).toISOString().slice(0, 10));
+
+    // The run's cap, read while the run goes on. It prices what the agent has
+    // reported so far, not what the row will say at the end: a run that waits
+    // until it ends to notice its price is a run that spends what its cap was
+    // meant to stop. Below the cap the reading goes in the log, so a person
+    // reading a stopped run can see what it had spent when it stopped.
+    const capEveryMs = options.capEveryMs ?? DEFAULT_CAP_POLL_MS;
+    if (options.capMicroUsd !== undefined && options.capMicroUsd > 0 && capEveryMs > 0) {
+      const cap = options.capMicroUsd;
+      const price = (): void => {
+        if (done) return;
+        const spent = runCostMicros(readUsage(usagePath).usage, rates);
+        if (spent === undefined) return;
+        if (runCapPassed(spent, cap)) {
+          overBudget = true;
+          stop(`over budget: ${spent} micro-USD spent, the run cap is ${cap}`);
+          return;
+        }
+        appendLog(options.logPath, `loom: spend ${spent} micro-USD of the run cap ${cap}`);
+      };
+      capTimer = setTimeout(function tick(): void {
+        price();
+        if (done) return;
+        capTimer = setTimeout(tick, capEveryMs);
+        capTimer.unref();
+      }, capEveryMs);
+      capTimer.unref();
     }
   });
 }
@@ -870,6 +1014,12 @@ export async function runJob(
     // Read here, not above, so a setting that cannot be read is a failed run
     // with a log, not a refusal before the run exists.
     const timeoutMs = options.timeoutMs ?? timeoutFromEnvironment(env);
+    // The most this run may cost. A deployment that names no cap keeps the old
+    // rule: the run ends when the agent does, or at its timeout.
+    const capMicroUsd = options.capMicroUsd ?? runCapFromEnvironment(env);
+    if (capMicroUsd > 0) {
+      appendLog(logPath, `loom: run cap ${capMicroUsd} micro-USD (LOOM_RUN_CAP_USD)`);
+    }
     prepared = prepareWorktree(job, {
       cwd,
       worktreesDir: worktreeRoot,
@@ -910,8 +1060,9 @@ export async function runJob(
       CARGO_INCREMENTAL: "0",
     }, home);
 
+    const holdEveryMs = ttlMs > 0 ? Math.max(1, Math.floor(ttlMs / 3)) : 0;
     if (options.jobs !== undefined && ttlMs > 0) {
-      const every = Math.max(1, Math.floor(ttlMs / 3));
+      const every = holdEveryMs;
       holdTimer = setInterval(() => {
         void options.jobs
           ?.hold(job.id, lease.fence, now(), ttlMs)
@@ -933,6 +1084,10 @@ export async function runJob(
       env: childEnv,
       timeoutMs,
       stopGraceMs: options.stopGraceMs ?? stopGraceFromEnvironment(env),
+      capMicroUsd,
+      // At each hold. With no lease to hold there is no interval, so the cap
+      // keeps its own: a run still has a price when nobody is holding it.
+      capEveryMs: holdEveryMs > 0 ? holdEveryMs : DEFAULT_CAP_POLL_MS,
       stop: stop.signal,
       now,
     });
@@ -960,9 +1115,20 @@ export async function runJob(
       `loom: the agent was stopped with ${agent.stopSignal}; its ledger row is still written`,
     );
   }
-
+  // A pass of the cap is not the agent's work, so the run is failed whatever the
+  // agent's exit status says, and the reason is the one that parks the thread.
   let outcome: "succeeded" | "failed" =
-    error === null && !agent.timedOut && agent.exitCode === 0 ? "succeeded" : "failed";
+    error === null && !agent.timedOut && !agent.overBudget && agent.exitCode === 0
+      ? "succeeded"
+      : "failed";
+  if (agent.overBudget === true) {
+    reason = "over-budget";
+    error ??= `the run passed LOOM_RUN_CAP_USD after ${elapsedMs} ms`;
+    appendLog(
+      logPath,
+      "loom: over-budget: the run passed LOOM_RUN_CAP_USD; no attempt by this agent settles that",
+    );
+  }
 
   if (outcome === "succeeded" && prepared !== undefined) {
     if (!branchExists(prepared.path, prepared.branch)) {
@@ -1127,7 +1293,8 @@ async function heal(failure: Failure, job: Job, context: HealContext): Promise<F
 /**
  * A failed run becomes at most one fix task. A run that succeeded, a run whose
  * result the store refused (the fence went stale: another holder owns the job
- * now), and a job that names no issue enqueue nothing.
+ * now), a run that failed for `configuration` or `over-budget`, and a job that
+ * names no issue enqueue nothing.
  */
 export async function healRun(
   outcome: RunOutcome,
@@ -1232,7 +1399,10 @@ export async function runnerCommand(
       jobs: store,
     });
     out(
-      `run ${result.jobId} ${result.outcome} exit=${result.exitCode ?? "-"} ms=${result.elapsedMs} log=${result.logPath} branch=${result.branch}`,
+      `run ${result.jobId} ${result.outcome} exit=${result.exitCode ?? "-"} ms=${result.elapsedMs} log=${result.logPath} branch=${result.branch}` +
+        // Why the run ended, when it was not the agent's work: the reader of
+        // this line is a person, and `failed` alone does not say what to change.
+        (result.reason === null ? "" : ` reason=${result.reason}`),
     );
     if (result.error !== null) err(`loom run: ${result.error}`);
     try {
