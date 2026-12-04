@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 import { VERSION } from "./version.ts";
 import { amendmentCommand } from "./amendment.ts";
+import { approvedCommand } from "./approved.ts";
 import { brokerCommand, USAGE } from "./cli.ts";
 import { costCommand } from "./cost.ts";
 import { issueCommand } from "./issue.ts";
@@ -33,6 +34,17 @@ if (argv[0] === "amendment") {
       out: (line) => console.log(line),
       err: (line) => console.error(line),
     }, () => new Date()),
+  );
+}
+
+// `approved` reads the owner's word from `main`'s commit only: it never reads
+// the working tree and never opens a database.
+if (argv[0] === "approved") {
+  process.exit(
+    approvedCommand(argv.slice(1), {
+      out: (line) => console.log(line),
+      err: (line) => console.error(line),
+    }),
   );
 }
 

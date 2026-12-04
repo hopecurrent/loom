@@ -1,0 +1,285 @@
+// SPDX-License-Identifier: LicenseRef-Proprietary
+/**
+ * The approved port: which issues the owner approved, and the first adapter.
+ *
+ * The core asks `Approved` for the issues the owner approved; an adapter
+ * answers. The owner's approval is the only approval a run needs
+ * (`runtime-unattended-run-conditions`), so a run never approves its own work:
+ * the adapter below reads `main`'s commit and nothing else, and the lander
+ * refuses a diff that changes an `approved:` line.
+ *
+ * The adapter reads the front matter of `plan/issues/*.md` at `main`, with
+ * `git show`. It never reads the working tree, so an uncommitted edit approves
+ * nothing.
+ */
+
+import { spawnSync } from "node:child_process";
+
+/** The directory the adapter reads, relative to the repository's root. */
+export const ISSUES_DIR = "plan/issues";
+
+/** A date, and nothing else, approves an issue. */
+const APPROVED = /^\d{4}-\d{2}-\d{2}$/;
+
+/** One issue the owner approved. */
+export interface ApprovedIssue {
+  /** The issue's id, from its front matter or its file name. */
+  id: string;
+  /** The task file's path, relative to the repository. */
+  task: string;
+  /** The ids this issue waits on. */
+  blockedBy: string[];
+  /** The issue's priority; 0 when it states none. */
+  priority: number;
+  /** The issue's budget in units, absent when it states none. */
+  budget?: number;
+}
+
+/** Why the adapter could not read an issue's approval, and which file. */
+export interface ApprovedProblem {
+  file: string;
+  problem: string;
+}
+
+/** What the adapter read from `main`. */
+export interface ApprovedAnswer {
+  issues: ApprovedIssue[];
+  /** A file the adapter read and could not use, or empty when all was well. */
+  problems: ApprovedProblem[];
+}
+
+/** The port: the core asks, an adapter answers. */
+export interface Approved {
+  /** Every issue the owner approved, in id order, with what it says about itself. */
+  approved(repo: string): ApprovedIssue[];
+  /** The same answer, with the files that were refused and why. */
+  read(repo: string): ApprovedAnswer;
+}
+
+/* ------------------------------------------------------------------ *
+ * git
+ * ------------------------------------------------------------------ */
+
+/**
+ * Variables that point git at a repository. An adapter run from inside a hook
+ * inherits them, and they would send `git show` to the wrong tree.
+ */
+const REPO_ENV = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_PREFIX",
+  "GIT_COMMON_DIR",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+  "GIT_NAMESPACE",
+  "GIT_QUARANTINE_PATH",
+];
+
+function cleanEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: "0" };
+  for (const name of REPO_ENV) delete env[name];
+  return env;
+}
+
+function git(cwd: string, args: readonly string[]): { status: number; stdout: string; stderr: string } {
+  const ran = spawnSync("git", args, { cwd, encoding: "utf8", env: cleanEnv() });
+  return { status: ran.status ?? -1, stdout: ran.stdout, stderr: ran.stderr };
+}
+
+/** The commit `ref` names, or undefined. */
+function commitOf(repo: string, ref: string): string | undefined {
+  const ran = git(repo, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+  return ran.status === 0 ? ran.stdout.trim() : undefined;
+}
+
+/** The issue files under `dir` at `commit`, in name order. */
+function issueFiles(repo: string, commit: string, dir: string): string[] {
+  const ran = git(repo, ["ls-tree", "--name-only", commit, `${dir}/`]);
+  if (ran.status !== 0) return [];
+  return ran.stdout
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.endsWith(".md"))
+    .sort();
+}
+
+/** The file's text at `commit`, or undefined when it is not there. */
+function fileAt(repo: string, commit: string, path: string): string | undefined {
+  const ran = git(repo, ["show", `${commit}:${path}`]);
+  return ran.status === 0 ? ran.stdout : undefined;
+}
+
+/* ------------------------------------------------------------------ *
+ * front matter
+ * ------------------------------------------------------------------ */
+
+/** The lines between the first `---` and the next, or undefined. */
+function frontMatter(markdown: string): string[] | undefined {
+  const lines = markdown.split(/\r?\n/);
+  if ((lines[0] ?? "").trim() !== "---") return undefined;
+  const close = lines.findIndex((line, index) => index > 0 && line.trim() === "---");
+  return close === -1 ? undefined : lines.slice(1, close);
+}
+
+/** The front matter's keys, lowercased, last one wins. */
+function keys(front: readonly string[]): Map<string, string> {
+  const found = new Map<string, string>();
+  for (const line of front) {
+    const match = /^([A-Za-z-]+):[ \t]*(.*)$/.exec(line);
+    if (match === null) continue;
+    found.set((match[1] ?? "").toLowerCase(), (match[2] ?? "").trim());
+  }
+  return found;
+}
+
+/** `0011`, or `[0011, 0012]`; trimmed, in order, without duplicates. */
+function ids(value: string): string[] {
+  const inner = value.trim().replace(/^\[|\]$/g, "");
+  const seen: string[] = [];
+  for (const part of inner.split(",")) {
+    const id = part.trim().replace(/^["']|["']$/g, "");
+    if (id !== "" && !seen.includes(id)) seen.push(id);
+  }
+  return seen;
+}
+
+/** The issue's id: its front matter's, or its file name's `0039` from `0039-the-brief`. */
+function idOf(found: Map<string, string>, path: string): string {
+  const stated = ids(found.get("id") ?? "")[0];
+  if (stated !== undefined) return stated;
+  const name = (path.split("/").pop() ?? path).replace(/\.md$/, "");
+  return /^\d+/.exec(name)?.[0] ?? name;
+}
+
+/** Just the id, for ordering: `0039`, or the whole name when it has no number. */
+function sortKey(id: string): [number, string] {
+  const match = /^(\d+)/.exec(id);
+  return match === null ? [Number.POSITIVE_INFINITY, id] : [Number(match[1]), id];
+}
+
+/** A positive whole number from the front matter, or undefined. */
+function number(value: string | undefined): number | undefined {
+  if (value === undefined || !/^\d+$/.test(value)) return undefined;
+  return Number(value);
+}
+
+/* ------------------------------------------------------------------ *
+ * the adapter
+ * ------------------------------------------------------------------ */
+
+export interface FrontMatterApprovedOptions {
+  /** The branch the approval is read from. Defaults to `main`. */
+  base?: string;
+  /** Where the issues live, relative to the repository root. Defaults to `plan/issues`. */
+  dir?: string;
+}
+
+/**
+ * The first adapter: the front matter of the issues at `main`.
+ *
+ * An issue counts as approved when its front matter holds `approved:` and a
+ * date. A missing key is not approved; a key without a `YYYY-MM-DD` date is
+ * refused, and the file is named in `read().problems`.
+ */
+export class FrontMatterApproved implements Approved {
+  private readonly base: string;
+  private readonly dir: string;
+
+  constructor(options: FrontMatterApprovedOptions = {}) {
+    this.base = options.base ?? "main";
+    this.dir = (options.dir ?? ISSUES_DIR).replace(/\/+$/, "");
+  }
+
+  read(repo: string): ApprovedAnswer {
+    const commit = commitOf(repo, this.base);
+    // No `main`: nothing is approved. An adapter that guessed would approve
+    // against the owner's word, so it answers nothing.
+    if (commit === undefined) return { issues: [], problems: [] };
+
+    const issues: ApprovedIssue[] = [];
+    const problems: ApprovedProblem[] = [];
+    for (const path of issueFiles(repo, commit, this.dir)) {
+      const text = fileAt(repo, commit, path);
+      if (text === undefined) continue;
+      const front = frontMatter(text);
+      if (front === undefined) continue;
+      const found = keys(front);
+      if (!found.has("approved")) continue;
+
+      const date = found.get("approved") ?? "";
+      if (!APPROVED.test(date)) {
+        problems.push({ file: path, problem: `approved is "${date}", not a YYYY-MM-DD date` });
+        continue;
+      }
+
+      const priority = number(found.get("priority"));
+      const budget = number(found.get("budget"));
+      issues.push({
+        id: idOf(found, path),
+        task: path,
+        blockedBy: ids(found.get("blocked-by") ?? ""),
+        priority: priority ?? 0,
+        ...(budget === undefined ? {} : { budget }),
+      });
+    }
+
+    issues.sort((a, b) => {
+      const [na, sa] = sortKey(a.id);
+      const [nb, sb] = sortKey(b.id);
+      return na - nb || sa.localeCompare(sb);
+    });
+    return { issues, problems };
+  }
+
+  approved(repo: string): ApprovedIssue[] {
+    return this.read(repo).issues;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * the command line
+ * ------------------------------------------------------------------ */
+
+export const APPROVED_USAGE = "usage: loom approved --repo=PATH [--base=main] [--issues=DIR]";
+
+export interface ApprovedDeps {
+  out: (line: string) => void;
+  err: (line: string) => void;
+}
+
+/** One line per approved issue: its id, priority, budget, blocked-by, and file. */
+export function approvedLine(issue: ApprovedIssue): string {
+  const budget = issue.budget === undefined ? "-" : String(issue.budget);
+  const blocked = issue.blockedBy.length === 0 ? "-" : issue.blockedBy.join(",");
+  return `${issue.id}\tpriority=${issue.priority}\tbudget=${budget}\tblocked-by=${blocked}\t${issue.task}`;
+}
+
+/**
+ * `loom approved --repo=PATH`: exit 0 with one line per approved issue, 1 when
+ * a file carries an approval the adapter cannot read, and 2 on misuse.
+ */
+export function approvedCommand(argv: readonly string[], deps: ApprovedDeps): number {
+  const flags: Record<string, string> = {};
+  for (const arg of argv) {
+    const match = /^--([^=]+)=(.*)$/.exec(arg);
+    if (match?.[1] !== undefined && match[2] !== undefined) flags[match[1]] = match[2];
+    else {
+      deps.err(APPROVED_USAGE);
+      return 2;
+    }
+  }
+  if (flags.repo === undefined) {
+    deps.err(APPROVED_USAGE);
+    return 2;
+  }
+
+  const adapter = new FrontMatterApproved({
+    ...(flags.base === undefined ? {} : { base: flags.base }),
+    ...(flags.issues === undefined ? {} : { dir: flags.issues }),
+  });
+  const answer = adapter.read(flags.repo);
+  for (const issue of answer.issues) deps.out(approvedLine(issue));
+  for (const problem of answer.problems) deps.err(`${problem.file}: ${problem.problem}`);
+  return answer.problems.length === 0 ? 0 : 1;
+}

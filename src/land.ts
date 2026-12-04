@@ -6,6 +6,9 @@
  * Four rules hold here, and each is one place in this file:
  *
  *  - the checks are read from `main`'s commit, never from the branch (`land`);
+ *  - approval is policy: a diff that adds, removes or changes an `approved:`
+ *    line under `plan/issues/` is refused, so only a commit made outside the
+ *    gate can approve;
  *  - the commit that is pushed is the commit the checks ran on, and a `main`
  *    that moved sends the candidate back through the merge and the checks;
  *  - one lander at a time: the lock is one row, taken in one transaction;
@@ -35,6 +38,15 @@ export const CHECKS_PATH = ".loom/checks";
  * checks, the workflows, or the gate's own script would grade itself.
  */
 export const POLICY_PATHS: readonly string[] = [".loom/", ".github/workflows/", "checks"];
+
+/**
+ * Where the owner's approval lives. These paths are not refused whole; only a
+ * change to an `approved:` line in them is (see `approvalsChanged`).
+ */
+export const APPROVAL_DIR = "plan/issues/";
+
+/** The front matter key whose presence is the owner's word. */
+export const APPROVAL_KEY = "approved";
 
 const SCHEMA = `
 PRAGMA journal_mode = WAL;
@@ -354,6 +366,37 @@ function tail(text: string, max = 2000): string {
   return text.length > max ? text.slice(text.length - max) : text;
 }
 
+/** Does this line of a diff state the approval key in the front matter? */
+function approvalLine(line: string): boolean {
+  return new RegExp(`^\\s*${APPROVAL_KEY}\\s*:`).test(line);
+}
+
+/**
+ * Files under `plan/issues/` whose `approved:` line the candidate added,
+ * removed or changed. The diff is read as text, so a front matter block added
+ * or removed with its context is still caught; the working tree is never read.
+ */
+export function approvalsChanged(cwd: string, base: string, head: string): string[] {
+  const diff = gitOk(cwd, ["diff", "--unified=0", `${base}...${head}`, "--", APPROVAL_DIR]);
+  const files: string[] = [];
+  let inFile = false;
+  let file = "";
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("+++ ")) {
+      const path = line.slice(4).replace(/^b\//, "");
+      file = path === "/dev/null" ? "" : path;
+      inFile = false;
+      continue;
+    }
+    if (line.startsWith("--- ") || line.startsWith("diff ")) continue;
+    if ((line.startsWith("+") || line.startsWith("-")) && approvalLine(line.slice(1))) {
+      inFile = true;
+    }
+    if (inFile && file !== "" && !files.includes(file)) files.push(file);
+  }
+  return files;
+}
+
 /** Files the candidate changed since it left `main`, filtered to policy. */
 function policyTouched(cwd: string, base: string, head: string): string[] {
   const files = gitOk(cwd, ["diff", "--name-only", `${base}...${head}`])
@@ -450,6 +493,16 @@ export function land(options: LandOptions): LandResult {
         return reject(
           "policy",
           `the diff touches policy, which a candidate may not change: ${touched.join(", ")}`,
+          { baseCommit },
+        );
+      }
+
+      const approvals = approvalsChanged(options.repo, baseCommit, head);
+      if (approvals.length > 0) {
+        return reject(
+          "policy",
+          `the diff changes an ${APPROVAL_KEY}: line, which a candidate may not do; ` +
+            `only a commit made outside the gate approves: ${approvals.join(", ")}`,
           { baseCommit },
         );
       }
