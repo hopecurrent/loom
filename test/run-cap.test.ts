@@ -15,6 +15,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -23,7 +24,6 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { FixDb } from "../src/fix.ts";
 import { Ledger } from "../src/ledger.ts";
 import { runCapFromEnvironment, runCapPassed, runCostMicros } from "../src/runner.ts";
 import { Store } from "../src/store.ts";
@@ -213,21 +213,12 @@ function runRows(checkout: string): ReturnType<Ledger["runs"]> {
 }
 
 /**
- * The fix store's attempts, across every issue. A run that queues a fix task
- * leaves a row here; the store file itself is only made when one is opened.
+ * The fix tasks a run left. The store records what ran; the attempts are the
+ * tick's, so a run that queues nothing leaves `var/fix` empty.
  */
 function fixAttempts(checkout: string): string[] {
-  const path = join(checkout, "var/fix.db");
-  if (!existsSync(path)) return [];
-  const db = FixDb.open(path);
-  try {
-    // The fix loop's own table, read whole: any row at all is a fix task queued.
-    return db
-      .attempts("target", "0001-the-task")
-      .map((attempt) => `${attempt.jobId} at ${attempt.head}`);
-  } finally {
-    db.close();
-  }
+  const where = join(checkout, "var/fix");
+  return existsSync(where) ? readdirSync(where) : [];
 }
 
 /**

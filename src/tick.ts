@@ -982,7 +982,6 @@ function taskFor(
   }
   const failure: Failure = {
     issue: action.issue,
-    repo: action.target,
     branch: `job/${action.issue}`,
     head: thread.candidate?.head ?? "",
     command: "the previous attempt",

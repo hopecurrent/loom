@@ -41,9 +41,6 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { parseArgs } from "./args.ts";
 import { DEFAULT_TTL_MS } from "./core/index.ts";
 import type { Job, JobCandidate, Lease } from "./core/index.ts";
-import { DEFAULT_FIX_DB, failureFromLand, failureFromRun, FixDb, onFailure } from "./fix.ts";
-import type { Failure, FixResult } from "./fix.ts";
-import type { LandResult } from "./land.ts";
 import { CostError, estimate } from "./cost.ts";
 import type { Measured } from "./cost.ts";
 import { Ledger } from "./ledger.ts";
@@ -1406,16 +1403,8 @@ export async function runJob(
 }
 
 /* ------------------------------------------------------------------ *
- * the fix loop's call site
+ * the issue a job names
  * ------------------------------------------------------------------ */
-
-/** What the loop needs from the caller: where it runs, and the store the fix task goes to. */
-export interface HealContext {
-  cwd: string;
-  env: NodeJS.ProcessEnv;
-  jobs: Jobs;
-  now: () => number;
-}
 
 /** The id `plan/issues` gives a task file: a number, a dash, a slug. */
 const ISSUE_ID = /^\d+-[A-Za-z0-9._-]+$/;
@@ -1432,23 +1421,6 @@ export function issueOf(job: Job): string | undefined {
   }
   const name = basename(job.task).replace(/\.md$/, "");
   return ISSUE_ID.test(name) ? name : undefined;
-}
-
-/** The commit a job's branch ended on, or the job's base when the run left none. */
-function branchHead(worktree: string, branch: string, base: string): string {
-  try {
-    return git(["-C", worktree, "rev-parse", "--verify", `refs/heads/${branch}`], worktree);
-  } catch {
-    return base;
-  }
-}
-
-function issueText(job: Job): string {
-  try {
-    return readFileSync(job.task, "utf8");
-  } catch {
-    return "";
-  }
 }
 
 /** The commit the working tree is on, read in that tree. */
@@ -1545,70 +1517,6 @@ function sameFile(
   return inCommit.equals(onDisk);
 }
 
-async function heal(failure: Failure, job: Job, context: HealContext): Promise<FixResult> {
-  const db = FixDb.open(join(context.cwd, DEFAULT_FIX_DB));
-  try {
-    return await onFailure(failure, issueText(job), {
-      jobs: context.jobs,
-      db,
-      now: context.now,
-      cwd: context.cwd,
-      agent: job.agent,
-    });
-  } finally {
-    db.close();
-  }
-}
-
-/**
- * A failed run becomes at most one fix task. A run that succeeded, a run whose
- * result the store refused (the fence went stale: another holder owns the job
- * now), a run that failed for `configuration` or `over-budget`, and a job that
- * names no issue enqueue nothing.
- */
-export async function healRun(
-  outcome: RunOutcome,
-  job: Job,
-  context: HealContext,
-): Promise<FixResult | undefined> {
-  if (outcome.outcome === "succeeded" || outcome.finished !== true) return undefined;
-  const issue = issueOf(job);
-  if (issue === undefined) return undefined;
-  const command = context.env.AGENT_CMD?.trim();
-  const failure = failureFromRun(outcome, job, {
-    issue,
-    command: command === undefined || command === "" ? "AGENT_CMD" : command,
-  });
-  return failure === undefined ? undefined : heal(failure, job, context);
-}
-
-/**
- * A land the candidate failed (`checks-failed` or `policy`) becomes at most one
- * fix task, on the head that was refused. Any other refusal enqueues nothing.
- */
-export async function healLand(
-  result: LandResult,
-  job: Job,
-  worktree: string,
-  context: HealContext,
-): Promise<FixResult | undefined> {
-  const issue = issueOf(job);
-  if (issue === undefined) return undefined;
-  const failure = failureFromLand(result, {
-    issue,
-    repo: job.repo,
-    head: branchHead(worktree, `job/${job.id}`, job.base),
-  });
-  return failure === undefined ? undefined : heal(failure, job, context);
-}
-
-/** One line for what the loop did. */
-export function describeFix(job: Job, result: FixResult): string {
-  return result.kind === "needs-human"
-    ? `fix ${issueOf(job) ?? job.id}: needs:human after ${result.attempts} attempts`
-    : `fix ${result.job.id} ${result.kind === "enqueued" ? "queued" : "already queued"} (attempt ${result.attempt}) task=${result.taskPath}`;
-}
-
 /**
  * The weaver a job belongs to, when a weaver enqueued it: its source reads
  * `weaver:<id>`. The run's ledger row carries that id, so the weaver's sentence
@@ -1675,12 +1583,6 @@ export async function runnerCommand(
         (result.reason === null ? "" : ` reason=${result.reason}`),
     );
     if (result.error !== null) err(`loom run: ${result.error}`);
-    try {
-      const fix = await healRun(result, job, { cwd, env, jobs: store, now });
-      if (fix !== undefined) out(describeFix(job, fix));
-    } catch (caught) {
-      err(`loom run: fix: ${caught instanceof Error ? caught.message : String(caught)}`);
-    }
     if (result.ledgerError !== null) err(`loom run: ledger: ${result.ledgerError}`);
     return result.outcome === "succeeded" && result.ledgerError === null && result.finished !== false
       ? 0
