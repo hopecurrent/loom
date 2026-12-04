@@ -25,10 +25,10 @@
  * later pass queues together, the job a `cancel` takes away, the leases a
  * `reap` takes back, and the thread a `park` stops. A `land` moves the thread
  * to `landed` or back to `ready` with the gate's refusal, and a
- * `remove-worktree` takes a landed thread's attempts out of the clone. A
- * `notify` writes no row at all: it hands the action's sentence to
- * `NOTIFY_CMD`, as the weaver does. The clock is an argument, as it is
- * everywhere in the core.
+ * `remove-worktree` takes a landed thread's attempts out of the clone and its
+ * `job/` branches off the remote. A `notify` writes no row at all: it hands the
+ * action's sentence to `NOTIFY_CMD`, as the weaver does. The clock is an
+ * argument, as it is everywhere in the core.
  */
 
 import { spawnSync } from "node:child_process";
@@ -648,7 +648,7 @@ export async function applyAction(action: Action, context: ApplyContext): Promis
       await landCandidate(action, context);
       return;
     case "remove-worktree":
-      removeWorktree(action, context);
+      await removeWorktree(action, context);
       return;
     case "notify":
       notifyOwner(action, context);
@@ -722,24 +722,30 @@ const RETRYABLE_REFUSALS: readonly string[] = ["checks-failed", "policy"];
 
 /**
  * A `remove-worktree`: a landed thread's attempts leave the clone. The
- * worktree goes, and the `job/` branch each attempt committed on goes with it.
- * The log and the ledger row stay: they are the record of the run, and the
- * thread is the record of the work.
+ * worktree goes, the `job/` branch each attempt committed on goes with it, and
+ * the branch leaves the remote too, because the gate pushed it there before it
+ * landed. The log and the ledger row stay: they are the record of the run, and
+ * the thread is the record of the work.
  *
  * The action names one attempt; the removal is the thread's, because a thread
  * that landed is done with every attempt it made. `decide` offers one action
  * per worktree it finds, so the second one finds its worktree gone.
  *
  * A worktree or a branch that is already gone is nothing to do, so a pass that
- * died halfway is completed by the next one. A git refusal is a line on the
- * error stream and the pass goes on; the next pass asks again.
+ * died halfway is completed by the next one — on the remote as well, where a
+ * branch the remote does not have counts as deleted. A git refusal is a line on
+ * the error stream and the pass goes on; the next pass asks again.
+ *
+ * Only a thread that landed leaves the remote: the non-goal is a branch of a
+ * thread that has not, whose attempts are still the candidate's.
  */
-function removeWorktree(
+async function removeWorktree(
   action: Extract<Action, { kind: "remove-worktree" }>,
   context: ApplyContext,
-): void {
+): Promise<void> {
   const thread = context.threads.get(action.target, action.issue);
   if (thread === undefined || thread.attempts.length === 0) return;
+  const landed = thread.state === "landed";
   const dir = context.worktreesDir ?? resolve(context.cwd, DEFAULT_WORKTREES_DIR);
   // The paths as they are now: the action names the one the view saw.
   const onDisk = new Map((context.worktrees?.() ?? []).map((found) => [found.job, found.path]));
@@ -757,6 +763,16 @@ function removeWorktree(
     if (deleted.status !== 0 && still.status === 0) {
       context.err?.(
         `loom weaver tick: ${oneLine(`job/${job} was not removed: ${deleted.stderr.trim()}`)}`,
+      );
+    }
+    if (!landed || context.forge === undefined) continue;
+    // The gate pushed the branch before it landed, so the remote holds it. A
+    // refusal is a line like the clone's, and the next pass asks again.
+    try {
+      await context.forge.remove({ repo: context.repo, branch: `job/${job}`, base: context.base });
+    } catch (error) {
+      context.err?.(
+        `loom weaver tick: ${oneLine(error instanceof Error ? error.message : String(error))}`,
       );
     }
   }

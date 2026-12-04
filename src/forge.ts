@@ -2,12 +2,13 @@
 /**
  * The forge: how a finished branch becomes a commit on `main`.
  *
- * A local repository and a hosted forge answer the same two questions. The
+ * A local repository and a hosted forge answer the same three questions. The
  * local adapter pushes the branch, takes the land lock, merges `main` into it,
- * runs `.loom/checks` from `main`, and pushes the tested tree. A hosted forge
- * would push the branch, open or update a pull request, arm auto-merge, and
- * read the required check or the queue. The caller sees a `LandOutcome` either
- * way and never learns which one ran.
+ * runs `.loom/checks` from `main`, and pushes the tested tree; after the land
+ * it deletes the branch from the remote. A hosted forge would push the branch,
+ * open or update a pull request, arm auto-merge, read the required check or the
+ * queue, and delete the branch once it is merged. The caller sees a
+ * `LandOutcome` either way and never learns which one ran.
  *
  * The run never holds the credential this adapter uses: the dispatcher supplies
  * the environment, and the workspace has none.
@@ -51,6 +52,12 @@ export interface Forge {
   submit(candidate: Candidate): Promise<void>;
   /** Take the candidate to a verdict: land it, or say why not. */
   land(candidate: Candidate): Promise<LandOutcome>;
+  /**
+   * Delete the branch from the remote, after it has landed. A branch the
+   * remote does not have counts as deleted; a site that refuses the delete
+   * throws, and the caller logs it and asks again.
+   */
+  remove(candidate: Candidate): Promise<void>;
 }
 
 export interface LocalForgeOptions {
@@ -106,6 +113,28 @@ export class LocalForge implements Forge {
         pushed.error?.message ?? (pushed.stderr.trim() || `exit ${pushed.status ?? "none"}`);
       throw new Error(`the branch ${candidate.branch} was not pushed: ${why.split("\n")[0] ?? why}`);
     }
+  }
+
+  async remove(candidate: Candidate): Promise<void> {
+    const remote = candidate.remote ?? "origin";
+    const branch = candidate.branch;
+    const deleted = spawnSync(
+      "git",
+      ["-C", candidate.repo, "push", "--quiet", remote, `:refs/heads/${branch}`],
+      { encoding: "utf8", env: cleanEnv(this.options.env ?? process.env) },
+    );
+    if (deleted.error === undefined && deleted.status === 0) return;
+    // A branch the remote never held is already deleted, and the second tick
+    // that asks for it after the first one deleted it is not a refusal.
+    const there = spawnSync(
+      "git",
+      ["-C", candidate.repo, "ls-remote", "--heads", remote, `refs/heads/${branch}`],
+      { encoding: "utf8", env: cleanEnv(this.options.env ?? process.env) },
+    );
+    if (there.error === undefined && there.status === 0 && there.stdout.trim() === "") return;
+    const why =
+      deleted.error?.message ?? (deleted.stderr.trim() || `exit ${deleted.status ?? "none"}`);
+    throw new Error(`the branch ${branch} was not removed: ${why.split("\n")[0] ?? why}`);
   }
 
   async land(candidate: Candidate): Promise<LandOutcome> {

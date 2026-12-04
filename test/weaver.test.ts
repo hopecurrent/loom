@@ -200,6 +200,7 @@ test("startWeaver monitors: a job finished green is landed and the sentence says
       pollMs: 1,
       forge: {
         submit: async () => undefined,
+        remove: async () => undefined,
         land: async (candidate) => {
           landCalls.push(candidate.branch);
           return { landed: true, branch: candidate.branch };

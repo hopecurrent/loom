@@ -99,6 +99,14 @@ function branches(cwd: string): string[] {
     .sort();
 }
 
+/** The branches the remote holds, in order. */
+function remoteBranches(origin: string): string[] {
+  return git(origin, ["for-each-ref", "--format=%(refname:short)", "refs/heads"])
+    .split("\n")
+    .filter((line) => line !== "")
+    .sort();
+}
+
 function listDir(dir: string): string[] {
   try {
     return readdirSync(dir);
@@ -126,23 +134,45 @@ interface Fixture {
   main: () => string;
   /** The commit `origin/main` holds now. */
   remoteMain: () => string;
+  /** The file that holds the origin's `job/` refs, when the case asked for the hook. */
+  hold: string;
   run: (extra?: Parameters<typeof tick>[1]) => Promise<{ lines: string[]; code: number; errs: string[] }>;
 }
 
 /**
  * A temporary repository with `A` approved and, when the case asks for it, `B`
  * approved and blocked by `A`. The clone has an origin, so the gate pushes to
- * it and the tick fetches from it.
+ * it and the tick fetches from it. A case that asks holds the origin's writes
+ * to its `job/` refs with an `update` hook, held by the `hold` file.
  */
 function withRepo(
   issues: readonly { id: string; blockedBy: readonly string[] }[],
   fn: (f: Fixture) => Promise<void>,
+  options: { holdJobRefs?: boolean } = {},
 ): () => Promise<void> {
   return async () => {
     const dir = mkdtempSync(join(tmpdir(), "loom-tick-land-"));
     try {
       const origin = join(dir, "origin.git");
       git(dir, ["init", "--quiet", "--bare", "-b", "main", origin]);
+      if (options.holdJobRefs === true) {
+        // The site refuses every write to a `job/` ref while the case holds
+        // it, the way a policy or a protection rule refuses one.
+        writeFileSync(
+          join(origin, "hooks", "update"),
+          [
+            "#!/bin/sh",
+            'case "$1" in',
+            "  refs/heads/job/*)",
+            '    if [ -f ' + join(dir, "hold") + ' ]; then echo "refused: a policy holds this branch" >&2; exit 1; fi',
+            "    ;;",
+            "esac",
+            "exit 0",
+            "",
+          ].join("\n"),
+          { mode: 0o755 },
+        );
+      }
       const seed = join(dir, "seed");
       git(dir, ["clone", "--quiet", origin, seed]);
       mkdirSync(join(seed, "plan", "issues"), { recursive: true });
@@ -190,6 +220,7 @@ function withRepo(
           return git(clone, ["rev-parse", "refs/remotes/origin/main"]);
         },
         remoteMain: () => git(origin, ["rev-parse", "main"]),
+        hold: join(dir, "hold"),
         run,
       });
     } finally {
@@ -600,6 +631,97 @@ test(
 );
 
 test(
+  "a landed thread leaves no job branch on the remote",
+  withRepo([{ id: A, blockedBy: [] }], async (f) => {
+    await f.run();
+    makeReady(f.home, A);
+    await f.run();
+    await runAgent(f, `${A}-1`, "a.txt");
+
+    // The land pushes the candidate to the origin, as the gate reads it there,
+    // and the origin keeps the branch until the removal takes it.
+    const landed = await f.run();
+    assert.equal(landed.code, 0, landed.errs.join("; "));
+    assert.deepEqual(kinds(landed.lines), ["land"]);
+    assert.equal(threadOf(f.home, A)?.state, "landed");
+    assert.deepEqual(remoteBranches(f.origin), [`job/${A}-1`, "main"], "the gate pushed the branch");
+
+    // The pass after the land removes the worktree, the clone's branch, and the
+    // branch on the remote.
+    const cleaned = await f.run();
+    assert.equal(cleaned.code, 0, cleaned.errs.join("; "));
+    assert.deepEqual(kinds(cleaned.lines), ["remove-worktree"]);
+    assert.deepEqual(cleaned.errs, [], "the removal is not refused");
+    assert.deepEqual(branches(f.repo), ["main"], "the clone holds main and nothing else");
+    assert.deepEqual(remoteBranches(f.origin), ["main"], "and so does the remote");
+    assert.ok(
+      remoteBranches(f.origin).every((branch) => !branch.startsWith("job/")),
+      "no job branch is left on the remote",
+    );
+    assert.ok(has(f.repo, "refs/remotes/origin/main", "a.txt"), "the landed commit is still on main");
+  }),
+);
+
+test(
+  "a branch the remote already lost counts as deleted",
+  withRepo(
+    [{ id: A, blockedBy: [] }],
+    async (f) => {
+      await f.run();
+      makeReady(f.home, A);
+      await f.run();
+      await runAgent(f, `${A}-1`, "a.txt");
+
+      const landed = await f.run();
+      assert.equal(landed.code, 0, landed.errs.join("; "));
+      assert.deepEqual(kinds(landed.lines), ["land"]);
+      assert.deepEqual(remoteBranches(f.origin), [`job/${A}-1`, "main"], "the gate pushed the branch");
+
+      // The site refuses every write to a `job/` ref now. The pass after the
+      // land removes the worktree and the clone's branch, and asks the site to
+      // delete a branch it refuses to write: the refusal is a line, and the
+      // pass goes on, with the branch still on the site.
+      writeFileSync(f.hold, "held\n");
+      const refused = await f.run();
+      assert.equal(refused.code, 0, refused.errs.join("; "));
+      assert.deepEqual(kinds(refused.lines), ["remove-worktree"]);
+      assert.equal(refused.errs.length, 1, "the refused delete is a line");
+      assert.match(refused.errs[0] ?? "", /was not removed/);
+      assert.deepEqual(branches(f.repo), ["main"], "the clone's branch is gone");
+      assert.deepEqual(remoteBranches(f.origin), [`job/${A}-1`, "main"], "and the site keeps the branch");
+      const leftover = threadOf(f.home, A)?.attempts.map((job) => ({
+        kind: "remove-worktree" as const,
+        target: "app",
+        issue: A,
+        job,
+        path: join(f.worktrees, job),
+        reason: "the last pass's delete was refused",
+      }));
+
+      // The branch goes from the site before the next pass asks for it: a
+      // person deleted it at the forge. The site still refuses every write, and
+      // the next pass asks it to delete a branch it does not have: that is a
+      // deletion it has already made, so the pass goes on unrefused.
+      git(f.origin, ["update-ref", "-d", `refs/heads/job/${A}-1`]);
+      assert.deepEqual(remoteBranches(f.origin), ["main"]);
+      const cleaned = await f.run({ decide: () => leftover ?? [] });
+      assert.equal(cleaned.code, 0, cleaned.errs.join("; "));
+      assert.deepEqual(kinds(cleaned.lines), ["remove-worktree"]);
+      assert.deepEqual(cleaned.errs, [], "a branch the remote does not have is already deleted");
+      assert.deepEqual(branches(f.repo), ["main"], "the clone's branch is still gone");
+      assert.deepEqual(remoteBranches(f.origin), ["main"], "and the remote holds main and nothing else");
+
+      // With the site free again, a third pass has nothing left to do.
+      rmSync(f.hold, { force: true });
+      const quiet = await f.run();
+      assert.deepEqual(quiet.lines, []);
+      assert.deepEqual(remoteBranches(f.origin), ["main"]);
+    },
+    { holdJobRefs: true },
+  ),
+);
+
+test(
   "a land applied with no forge writes no row, and a stale one is refused",
   withRepo([{ id: A, blockedBy: [] }], async (f) => {
     await f.run();
@@ -715,6 +837,9 @@ test(
         asked.push("land");
         return { landed: false as const, reason: "moved" };
       },
+      remove: async (candidate: { branch: string }) => {
+        asked.push(`remove ${candidate.branch}`);
+      },
     };
     const moved = await f.run({ forge: refusing });
     assert.equal(moved.code, 0, moved.errs.join("; "));
@@ -727,8 +852,12 @@ test(
 
     // A forge that lands: the thread names the commit the forge pushed, and it
     // is the one the run recorded.
+    const removed: string[] = [];
     const landing = {
       submit: async () => undefined,
+      remove: async (candidate: { branch: string }) => {
+        removed.push(candidate.branch);
+      },
       land: async () => ({
         landed: true as const,
         result: {
@@ -749,6 +878,35 @@ test(
     assert.equal(thread?.state, "landed");
     assert.equal(thread?.landedCommit, made.head);
     assert.equal(thread?.reason, null);
+
+    // And the landed thread's branch leaves the remote by the forge: the
+    // removal the pass applies names the attempt, and the forge deletes it.
+    const remove: Action = {
+      kind: "remove-worktree",
+      target: "app",
+      issue: A,
+      job: `${A}-1`,
+      path: join(f.worktrees, `${A}-1`),
+      reason: "the landed thread's worktree is still there",
+    };
+    const removing = ThreadStore.open(join(f.home, DEFAULT_THREADS_DB));
+    const removingJobs = Store.open(join(f.home, "var", "loom.db"));
+    try {
+      await applyAction(remove, {
+        repo: f.repo,
+        base: "main",
+        now: NOW,
+        env: ENV,
+        cwd: f.home,
+        threads: removing,
+        jobs: removingJobs,
+        forge: landing,
+      });
+    } finally {
+      removingJobs.close();
+      removing.close();
+    }
+    assert.deepEqual(removed, [made.branch], "the landed branch is the one removed from the remote");
 
     // And a second land of a landed thread writes nothing.
     const threads = ThreadStore.open(join(f.home, DEFAULT_THREADS_DB));

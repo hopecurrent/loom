@@ -627,6 +627,7 @@ test("a weaver's failed run is healed by its worker, and its red land by the wea
         sleep,
         forge: {
           submit: async () => undefined,
+          remove: async () => undefined,
           land: async () => ({
             landed: false,
             reason: "checks-failed",
