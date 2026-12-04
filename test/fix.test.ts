@@ -309,7 +309,7 @@ test("a failed run becomes a failure carrying its log, on the head it left", () 
     const logPath = join(dir, "run.log");
     writeFileSync(logPath, "loom: run x\nagent said no\n");
     const job: Job = {
-      id: "x", source: "s", repo: "app", base: "b".repeat(40), task: "t", inputCommit: null, agent: "a",
+      id: "x", source: "s", repo: "app", base: "b".repeat(40), task: "t", inputCommit: null, model: null, agent: "a",
       priority: 0, attempts: 1, maxAttempts: 2, fence: 1, state: "failed", createdAt: 0, updatedAt: 0,
     };
     const outcome = {
@@ -515,7 +515,7 @@ test("a failed run on a job that names an issue queues one fix task; a second fa
 
 test("a job that names no issue enqueues no fix, and a fix job names the issue in its source", () => {
   const job = (extra: Partial<Job>): Job => ({
-    id: "x", source: "s", repo: "app", base: "b", task: "/t/TASK.md", inputCommit: null, agent: "a", priority: 0,
+    id: "x", source: "s", repo: "app", base: "b", task: "/t/TASK.md", inputCommit: null, model: null, agent: "a", priority: 0,
     attempts: 1, maxAttempts: 2, fence: 1, state: "failed", createdAt: 0, updatedAt: 0, ...extra,
   });
   assert.equal(issueOf(job({})), undefined);
@@ -670,7 +670,7 @@ function noFixLeft(dir: string, jobs: string[]): void {
 
 test("a failed run with the reason configuration is not a failure the loop takes", () => {
   const job: Job = {
-    id: "x", source: "s", repo: "app", base: "b".repeat(40), task: "t", inputCommit: null, agent: "a",
+    id: "x", source: "s", repo: "app", base: "b".repeat(40), task: "t", inputCommit: null, model: null, agent: "a",
     priority: 0, attempts: 1, maxAttempts: 2, fence: 1, state: "failed", createdAt: 0, updatedAt: 0,
   };
   const outcome = {

@@ -43,6 +43,8 @@ const SCHEMA = readFileSync(new URL("./schema.sql", import.meta.url), "utf8");
 export const ADDED_JOB_COLUMNS = [
   // 0062: the commit the task file is read from; null reads it where it is.
   { name: "input_commit", declaration: "input_commit TEXT" },
+  // 0063: the model the job runs on; null runs LOOM_MODEL.
+  { name: "model", declaration: "model TEXT" },
 ] as const;
 
 /** How an attempt ended. Loom records the worker's report, not the verdict. */
@@ -78,6 +80,12 @@ export interface JobInput {
    * absent the task is read where it stands.
    */
   inputCommit?: string | null;
+  /**
+   * The model the job runs on. The worker runs this model in place of
+   * `LOOM_MODEL`, and a run whose usage names another model fails for
+   * `configuration`; absent runs `LOOM_MODEL`.
+   */
+  model?: string | null;
   agent: string;
   priority?: number;
   maxAttempts?: number;
@@ -157,6 +165,7 @@ function jobFromRow(row: Row): Job {
     base: String(row.base),
     task: String(row.task),
     inputCommit: nullableText(row.input_commit),
+    model: nullableText(row.model),
     agent: String(row.agent),
     priority: num(row.priority),
     attempts: num(row.attempts),
@@ -290,9 +299,9 @@ export class Store implements Jobs {
       const inserted = this.db
         .prepare(
           `INSERT OR IGNORE INTO jobs
-             (id, source, repo, base, task, input_commit, agent, priority,
+             (id, source, repo, base, task, input_commit, model, agent, priority,
               attempts, max_attempts, fence, state, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 'queued', ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 'queued', ?, ?)`,
         )
         .run(
           id,
@@ -301,6 +310,7 @@ export class Store implements Jobs {
           required("base", input.base),
           required("task", input.task),
           input.inputCommit ?? null,
+          input.model ?? null,
           required("agent", input.agent),
           priority,
           maxAttempts,
@@ -536,7 +546,7 @@ export class Store implements Jobs {
   async jobs(): Promise<Job[]> {
     return this.db
       .prepare(
-        `SELECT id, source, repo, base, task, input_commit, agent, priority,
+        `SELECT id, source, repo, base, task, input_commit, model, agent, priority,
                 attempts, max_attempts, fence, state, created_at, updated_at
            FROM jobs ORDER BY created_at ASC, id ASC`,
       )
@@ -552,7 +562,7 @@ export class Store implements Jobs {
   private jobSync(id: string): Job | undefined {
     const row = this.db
       .prepare(
-        `SELECT id, source, repo, base, task, input_commit, agent, priority,
+        `SELECT id, source, repo, base, task, input_commit, model, agent, priority,
                 attempts, max_attempts, fence, state, created_at, updated_at
            FROM jobs WHERE id = ?`,
       )
@@ -563,7 +573,7 @@ export class Store implements Jobs {
   private queuedSync(): Job[] {
     return this.db
       .prepare(
-        `SELECT id, source, repo, base, task, input_commit, agent, priority,
+        `SELECT id, source, repo, base, task, input_commit, model, agent, priority,
                 attempts, max_attempts, fence, state, created_at, updated_at
            FROM jobs WHERE state = 'queued'`,
       )

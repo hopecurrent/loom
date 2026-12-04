@@ -80,6 +80,12 @@ export function holdsCustody(state: State): boolean {
  * worktree at that commit, not from the caller's checkout as it stands. When it
  * is `null` the path is read where it is, which is the rule older callers rely
  * on.
+ *
+ * `model` is the model the job runs on. When it is set the worker runs that
+ * model, and the usage the run reports must name it; when it is `null` the
+ * worker runs `LOOM_MODEL`, which is the rule older callers rely on. A model is
+ * a deployment fact, so the worker still refuses one outside
+ * `LOOM_MODELS_ALLOWED`.
  */
 export interface Job {
   id: string;
@@ -88,6 +94,7 @@ export interface Job {
   base: string;
   task: string;
   inputCommit: string | null;
+  model: string | null;
   agent: string;
   priority: number;
   attempts: number;

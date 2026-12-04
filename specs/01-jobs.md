@@ -27,6 +27,7 @@ belongs to the gate.
 | base | the commit or branch the worker branches from |
 | task | a path or reference to the instruction the agent reads |
 | input commit | the commit the task file is read from, when the job names one |
+| model | the model the job's agent runs on, when the job names one |
 | agent | which worker image and configuration runs the task |
 | attempt | one claim of one job; a job may be claimed more than once |
 | state | what kind of custody the job is in |
@@ -58,6 +59,14 @@ holds what the commit holds there. A file that differs, or that the commit or
 the worktree does not hold, MUST fail the run with the reason `configuration`,
 and the agent MUST NOT be started. A job that names no `input_commit` reads its
 `task` where it stands, and this rule does not apply to it.
+
+**`JOB-model`.** A job MAY name a `model`. When it does, the worker that runs
+the job MUST run that model, and MUST refuse the job before the agent starts,
+spending nothing, when the model is outside its `LOOM_MODELS_ALLOWED`. The run
+MUST compare the model its usage names with the job's, and a difference MUST
+fail the run with the reason `configuration`, because a run on another model is
+not the run the caller asked for. A job that names no model runs the worker's
+`LOOM_MODEL`, and this rule's comparison does not apply to it.
 
 **`JOB-priority`.** A job MUST carry an integer priority, defaulting to 0.
 Selection MUST prefer a higher priority.
