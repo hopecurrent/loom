@@ -41,9 +41,9 @@ A lane opens, starts and closes with a commit that changes its row
 | 0039 | the approved port, and its first adapter | session | done | — | main | `plan/issues/0039-the-approved-port.md` |
 | 0042 | spending caps for a run, a day, and the models allowed | session | waiting | 0034 | — | `plan/issues/0042-spending-caps.md` |
 | 0043 | loom lands loom | session | done | — | main | `plan/issues/0043-loom-lands-loom.md` |
-| 0046 | the thread record: one row per approved issue | session | open | — | — | `plan/issues/0046-the-thread-record.md` |
-| 0047 | one pure function reads the signals and decides | session | waiting | 0046 | — | `plan/issues/0047-decide.md` |
-| 0048 | the tick applies what decide returns | session | waiting | 0046, 0047, 0049 | — | `plan/issues/0048-the-tick.md` |
+| 0046 | the thread record: one row per approved issue | session | done | — | main | `plan/issues/0046-the-thread-record.md` |
+| 0047 | one pure function reads the signals and decides | session | open | — | — | `plan/issues/0047-decide.md` |
+| 0048 | the tick applies what decide returns | session | waiting | 0047, 0049 | — | `plan/issues/0048-the-tick.md` |
 | 0049 | the job names its input and its model, and a result names its candidate | session | waiting | 0042 | — | `plan/issues/0049-the-job-names-its-input.md` |
 | 0014 | where a session works: a worktree, and a hook that refuses the primary one | session | done | none | main | `plan/issues/0014-where-a-session-works.md` |
 | 0015 | the bar survives the desk: a lane row closes when its branch merges, and a run's work dir stays out of both | session | done | — | main | `plan/issues/0015-the-bar-survives-the-desk.md` |
