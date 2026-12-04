@@ -5,12 +5,12 @@ budget: 1
 touches: [src/tick.ts, test/tick.test.ts, test/tick-queue.test.ts]
 brief: plan/issues/0066-the-tick-applies-the-queue-actions.md
 resolves: [LEASE-reap]
-approved: 2026-12-03
 size: M
 ---
 # The tick applies the actions that touch the queue
 
-Accepted by the owner, 2026-12-03. Written by the principal.
+Amended: 0008-2026-12-04-smaller-and-side-by-side.md—split into 0077 to 0079; this issue does not run
+
 
 A weaver today is one long command that polls a batch and exits. Loom must also run where no process lives for long. A timer outside loom calls one command, and that command does one pass.
 

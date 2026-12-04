@@ -26,6 +26,7 @@ belongs to the gate.
 | repo | which repository the job runs in, as a stable slug |
 | base | the commit or branch the worker branches from |
 | task | a path or reference to the instruction the agent reads |
+| input commit | the commit the task file is read from, when the job names one |
 | agent | which worker image and configuration runs the task |
 | attempt | one claim of one job; a job may be claimed more than once |
 | state | what kind of custody the job is in |
@@ -48,6 +49,15 @@ request must be unable to create the work twice.
 **`JOB-where`.** A job MUST name its `repo` and its `base`.
 
 **`JOB-what`.** A job MUST name its `agent` and its `task`.
+
+**`JOB-input-commit`.** A job MAY name an `input_commit`. When it does, its
+`task` MUST be a path inside the job's `repo`, and the run MUST read the task
+from the worktree at that commit rather than from the caller's checkout as it
+stands. The run MUST first check that the file at that path in its worktree
+holds what the commit holds there. A file that differs, or that the commit or
+the worktree does not hold, MUST fail the run with the reason `configuration`,
+and the agent MUST NOT be started. A job that names no `input_commit` reads its
+`task` where it stands, and this rule does not apply to it.
 
 **`JOB-priority`.** A job MUST carry an integer priority, defaulting to 0.
 Selection MUST prefer a higher priority.

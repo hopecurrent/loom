@@ -30,6 +30,21 @@ export const DEFAULT_DB = "var/loom.db";
 
 const SCHEMA = readFileSync(new URL("./schema.sql", import.meta.url), "utf8");
 
+/**
+ * Columns added to `jobs` after the table first shipped.
+ *
+ * `CREATE TABLE IF NOT EXISTS` leaves an existing table as it is, so a store
+ * made before a column was added would never get it. Each entry here is added
+ * to `jobs` with `ALTER TABLE ... ADD COLUMN` when the store opens, when the
+ * table lacks it and the column admits null or has a default; opening a store
+ * a second time changes nothing. A later issue that adds a column to `jobs`
+ * adds it here, and to `test/store-upgrade.test.ts`.
+ */
+export const ADDED_JOB_COLUMNS = [
+  // 0062: the commit the task file is read from; null reads it where it is.
+  { name: "input_commit", declaration: "input_commit TEXT" },
+] as const;
+
 /** How an attempt ended. Loom records the worker's report, not the verdict. */
 export type Outcome = "succeeded" | "failed";
 
@@ -57,6 +72,12 @@ export interface JobInput {
   repo: string;
   base: string;
   task: string;
+  /**
+   * The commit the task file is read from. When it is set the task is a path
+   * inside `repo`, and the runner reads the brief from that commit; when it is
+   * absent the task is read where it stands.
+   */
+  inputCommit?: string | null;
   agent: string;
   priority?: number;
   maxAttempts?: number;
@@ -135,6 +156,7 @@ function jobFromRow(row: Row): Job {
     repo: String(row.repo),
     base: String(row.base),
     task: String(row.task),
+    inputCommit: nullableText(row.input_commit),
     agent: String(row.agent),
     priority: num(row.priority),
     attempts: num(row.attempts),
@@ -166,6 +188,34 @@ function eventFromRow(row: Row): Event {
   };
 }
 
+/**
+ * Add each column in `ADDED_JOB_COLUMNS` that the `jobs` table lacks. A table
+ * from the schema already has all of them, so this does nothing on a new store
+ * and nothing on a second open. One transaction, so a half-upgraded table does
+ * not survive a failure.
+ */
+function addMissingJobColumns(db: DatabaseSync): void {
+  const present = new Set(
+    db.prepare("PRAGMA table_info(jobs)").all().map((row) => String((row as Row).name)),
+  );
+  const missing = ADDED_JOB_COLUMNS.filter((column) => !present.has(column.name));
+  if (missing.length === 0) return;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    for (const column of missing) {
+      db.exec(`ALTER TABLE jobs ADD COLUMN ${column.declaration}`);
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    try {
+      db.exec("ROLLBACK");
+    } catch {
+      // The original error is the one worth reporting.
+    }
+    throw error;
+  }
+}
+
 /** The SQLite adapter behind `Jobs`. One connection, one writer per process. */
 export class Store implements Jobs {
   private readonly db: DatabaseSync;
@@ -179,6 +229,7 @@ export class Store implements Jobs {
     mkdirSync(dirname(path), { recursive: true });
     const db = new DatabaseSync(path);
     db.exec(SCHEMA);
+    addMissingJobColumns(db);
     if (options.busyTimeoutMs !== undefined) {
       const wait = whole("busy timeout", options.busyTimeoutMs, 0);
       db.exec(`PRAGMA busy_timeout = ${wait}`);
@@ -239,9 +290,9 @@ export class Store implements Jobs {
       const inserted = this.db
         .prepare(
           `INSERT OR IGNORE INTO jobs
-             (id, source, repo, base, task, agent, priority, attempts,
-              max_attempts, fence, state, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 'queued', ?, ?)`,
+             (id, source, repo, base, task, input_commit, agent, priority,
+              attempts, max_attempts, fence, state, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 'queued', ?, ?)`,
         )
         .run(
           id,
@@ -249,6 +300,7 @@ export class Store implements Jobs {
           required("repo", input.repo),
           required("base", input.base),
           required("task", input.task),
+          input.inputCommit ?? null,
           required("agent", input.agent),
           priority,
           maxAttempts,
@@ -484,8 +536,8 @@ export class Store implements Jobs {
   async jobs(): Promise<Job[]> {
     return this.db
       .prepare(
-        `SELECT id, source, repo, base, task, agent, priority, attempts,
-                max_attempts, fence, state, created_at, updated_at
+        `SELECT id, source, repo, base, task, input_commit, agent, priority,
+                attempts, max_attempts, fence, state, created_at, updated_at
            FROM jobs ORDER BY created_at ASC, id ASC`,
       )
       .all()
@@ -500,8 +552,8 @@ export class Store implements Jobs {
   private jobSync(id: string): Job | undefined {
     const row = this.db
       .prepare(
-        `SELECT id, source, repo, base, task, agent, priority, attempts,
-                max_attempts, fence, state, created_at, updated_at
+        `SELECT id, source, repo, base, task, input_commit, agent, priority,
+                attempts, max_attempts, fence, state, created_at, updated_at
            FROM jobs WHERE id = ?`,
       )
       .get(id);
@@ -511,8 +563,8 @@ export class Store implements Jobs {
   private queuedSync(): Job[] {
     return this.db
       .prepare(
-        `SELECT id, source, repo, base, task, agent, priority, attempts,
-                max_attempts, fence, state, created_at, updated_at
+        `SELECT id, source, repo, base, task, input_commit, agent, priority,
+                attempts, max_attempts, fence, state, created_at, updated_at
            FROM jobs WHERE state = 'queued'`,
       )
       .all()

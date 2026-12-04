@@ -1,6 +1,6 @@
 ---
 id: 0067-the-tick-lands
-blocked-by: [0066-the-tick-applies-the-queue-actions]
+blocked-by: [0079-the-tick-parks-and-notifies]
 budget: 1
 touches: [src/tick.ts, test/tick-land.test.ts]
 brief: plan/issues/0067-the-tick-lands.md
@@ -9,6 +9,8 @@ approved: 2026-12-03
 size: S
 ---
 # The tick lands a candidate and removes its worktree
+
+Amended: 0008-2026-12-04-smaller-and-side-by-side.md—waits on 0079, and no longer on 0066
 
 Accepted by the owner, 2026-12-03. Written by the principal.
 

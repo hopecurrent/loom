@@ -74,6 +74,12 @@ export function holdsCustody(state: State): boolean {
  * A job names *where* it runs (`repo`, `base`), *what* it runs (`agent`,
  * `task`), and nothing about whether the work is any good. Loom carries
  * execution facts; the gate carries the verdict.
+ *
+ * `inputCommit` is the commit the task file is read from. When it is set,
+ * `task` is a path inside `repo` and the runner reads the brief from the
+ * worktree at that commit, not from the caller's checkout as it stands. When it
+ * is `null` the path is read where it is, which is the rule older callers rely
+ * on.
  */
 export interface Job {
   id: string;
@@ -81,6 +87,7 @@ export interface Job {
   repo: string;
   base: string;
   task: string;
+  inputCommit: string | null;
   agent: string;
   priority: number;
   attempts: number;

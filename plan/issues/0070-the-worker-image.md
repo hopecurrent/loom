@@ -1,6 +1,6 @@
 ---
 id: 0070-the-worker-image
-blocked-by: [0035-state-outside-the-tree]
+blocked-by: []
 budget: 1
 touches: [deploy/worker.Dockerfile, deploy/README.md, test/worker-image.test.ts]
 brief: plan/issues/0070-the-worker-image.md
@@ -9,6 +9,8 @@ approved: 2026-12-03
 size: S
 ---
 # The worker image holds Node, git, and pi
+
+Amended: 0008-2026-12-04-smaller-and-side-by-side.md—waits on no issue, and runs beside the tick
 
 Accepted by the owner, 2026-12-03. Written by the principal.
 

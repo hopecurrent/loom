@@ -48,3 +48,23 @@ checks read from `main`, and pushes under a lock. Both paths enforce the same fo
 ## Licence
 
 Proprietary. By contributing you grant the owners a licence to your work under the same terms.
+
+## Working by hand
+
+Work in a worktree. `~/hopecurrent/loom` is the primary checkout: read there,
+and do not commit there. A commit made there parks the one tree every session
+and the owner read on a branch nobody named, and the next session inherits it.
+
+```sh
+git -C ~/hopecurrent/loom worktree add -b <lane> ~/hopecurrent/loom-<lane> main
+cd ~/hopecurrent/loom-<lane>
+npm ci        # once per worktree; half a second from the npm cache
+```
+
+Run `npm ci` in a new worktree. Git ignores `node_modules/`, so a fresh
+worktree has none, and `./checks` needs `eslint` and `tsc` from it. It took half
+a second here, from the npm cache. `.githooks/pre-commit` refuses a commit made
+in the primary checkout on a branch; that is the rule, not a warning.
+
+Name the branch in the `LANES.md` row before the first commit, and close the row
+when it merges (`work-item-file-in-repo`).

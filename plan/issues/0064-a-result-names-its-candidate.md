@@ -10,6 +10,8 @@ size: S
 ---
 # A green result names its branch and head
 
+Amended: 0008-2026-12-04-smaller-and-side-by-side.md—the new column joins the store's list of added columns, and the store-upgrade test covers it
+
 Accepted by the owner, 2026-12-03. Written by the principal.
 
 A green result records an outcome only. The lander then tests whatever the branch tip holds when it gets there.
