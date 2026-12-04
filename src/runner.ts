@@ -951,6 +951,73 @@ function branchExists(worktree: string, branch: string): boolean {
   }
 }
 
+/**
+ * Where the run's work ended up, once the agent has stopped.
+ *
+ * The agent works in a worktree on `job/<id>`, but nothing stops it from making
+ * a branch of its own and committing there: on 4 Dec a worker for 0053 did
+exactly that, its checks were green, and the run failed because the job's
+ * branch still sat at its base. So the runner reads `HEAD` and finds the commit
+ * wherever it is.
+ *
+ * `branch` is the branch `HEAD` is on, `null` when `HEAD` is detached. `moved`
+ * says the job's branch was pointed at `head` because the work was on another
+ * branch. `refused` names both commits when `HEAD` is not a descendant of the
+ * job's base: the gate would test something the base never held.
+ */
+export interface RunHead {
+  head: string | null;
+  branch: string | null;
+  moved: boolean;
+  refused: string | null;
+}
+
+/**
+ * Read `HEAD` after the agent ends, and move the job's branch to it when the
+ * work is a descendant of the base on a branch the agent made.
+ */
+export function findHead(worktree: string, branch: string, base: string, logPath: string): RunHead {
+  const head = refTip(worktree, "HEAD");
+  if (head === null) return { head: null, branch: null, moved: false, refused: null };
+  // `symbolic-ref` names the branch `HEAD` is on, or fails on a detached head,
+  // which is the distinction that matters here.
+  let branchName: string | null = null;
+  try {
+    branchName = git(["-C", worktree, "symbolic-ref", "--short", "HEAD"], worktree);
+  } catch {
+    branchName = null;
+  }
+  if (branchName === branch) return { head, branch: branchName, moved: false, refused: null };
+
+  // The job's base as the worktree names it: the commit `HEAD` must descend from.
+  const baseCommit = refTip(worktree, base) ?? base;
+  let descendant = false;
+  try {
+    git(["-C", worktree, "merge-base", "--is-ancestor", baseCommit, head], worktree);
+    descendant = true;
+  } catch {
+    descendant = false;
+  }
+  if (!descendant) {
+    const refused =
+      `the run left HEAD at ${head.slice(0, 7)}` +
+      (branchName === null ? " (detached)" : ` on ${branchName}`) +
+      `, which is not a descendant of the base ${baseCommit.slice(0, 7)}`;
+    appendLog(logPath, `loom: ${refused}`);
+    return { head, branch: branchName, moved: false, refused };
+  }
+
+  // The work is on a branch the agent made, and it descends from the base. The
+  // job's branch moves to it, so the gate reads the commit the work is in.
+  git(["-C", worktree, "branch", "-f", branch, head], worktree);
+  appendLog(
+    logPath,
+    `loom: the worker made ${branchName === null ? "a detached head" : `branch ${branchName}`}; ` +
+      `moved ${branch} to ${head.slice(0, 7)}`,
+  );
+  return { head, branch: branchName, moved: true, refused: null };
+}
+
 function asProject(value: string): string {
   const project = value
     .trim()
@@ -1196,6 +1263,19 @@ export async function runJob(
   // The candidate a green result offers the gate: the branch and the head it
   // held when the run ended. Read once, here, so the gate tests that commit and
   // not whatever the branch points at when the lander arrives.
+  //
+  // First, find where the work ended up: an agent may have made a branch of its
+  // own and committed there, and a run whose checks are green on that branch is
+  // work, not an empty job branch (0084).
+  let left: RunHead | null = null;
+  if (outcome === "succeeded" && prepared !== undefined) {
+    left = findHead(prepared.path, prepared.branch, job.base, logPath);
+    if (left.refused !== null) {
+      outcome = "failed";
+      error = left.refused;
+    }
+  }
+
   let candidate: JobCandidate | null = null;
   if (outcome === "succeeded" && prepared !== undefined) {
     if (!branchExists(prepared.path, prepared.branch)) {
