@@ -14,6 +14,7 @@ happened, and lands only a merged tree that passed the repository's checks.
 | runner | `src/runner.ts` | one job, one worktree, one log. The file holds the local adapter, a child process; the adapter returns what the agent reported, and the use case writes it in the run's one ledger row. |
 | forge | `src/forge.ts` | candidate to `main` on whatever hosts the gate: local git behind a port, a hosted forge later. |
 | ledger | `src/ledger.ts`, `src/cost.ts` | what a run cost. |
+| thread | `src/core/thread.ts`, `src/thread.ts` | one approved issue on one target, from approval to `main`: six states, legal transitions, and the `thread_events` log. |
 | deploy | `deploy/` | systemd unit, worker image, the shim a worker runs. |
 | bench | `bench/` | what one tree costs here, and mutants sharded on one box. The sizing decision, not the fleet. |
 | crates | `crates/` | the Rust loom was ported from: `loom-core` and `loom-store` are ported, `loom` is not. Not in the checks; removed when the last port lands. |
@@ -43,11 +44,13 @@ explains the shape and why. `plan/` says what to build next and in what order;
 ./bin/loom approved --repo=PATH   # the issues the owner approved, read from main
 ./bin/loom weaver start --issues=a,b,c
 ./bin/loom cost report
+./bin/loom lanes [--repo=NAME]    # one line per thread
 ```
 
 `./bin/loom` runs from the checkout, because the PATH does not include it. The
 verbs are `enqueue`, `claim`, `hold`, `done`, `fail`, `cancel`, `reap`, `leases`, `events`,
-`land`, `issue check`, `amendment check`, `approved`, `weaver`, `worker check`, and `cost`.
+`land`, `issue check`, `amendment check`, `approved`, `lanes`, `weaver`, `worker check`, and
+`cost`.
 `loom` has no `run` verb: a worker is its own program, `bin/loom-worker`, which
 claims one job and runs it with the runner module. `pr`, `serve`, and the MCP
 door are work still to come, and none is a lane yet.
@@ -92,6 +95,13 @@ when it merges (`work-item-file-in-repo`).
   Every change of custody (a claim or a reap) advances it. Do not "fix" a
   stale-work rejection by accepting the write; that turns a lost attempt into a
   silent overwrite.
+- **A thread moves only by a legal transition.** A thread is one approved
+  issue on one target, in one of six states: `waiting`, `ready`, `running`,
+  `candidate`, `landed`, `parked`. `landed` is terminal; `parked` leaves only by
+  a person's word. Every transition is a pure function in `src/core/thread.ts`
+  that takes `now` and returns the next thread or a named refusal, and every
+  write in `src/thread.ts` goes through one, in one transaction, with one
+  `thread_events` row. A write and its event commit together or not at all.
 - **Expiry is inclusive.** At `until` the fleet may already have handed the job
   on. A hold exactly at `until` is too late.
 - **Approval is the owner's, and it lives on `main`.** An issue counts as

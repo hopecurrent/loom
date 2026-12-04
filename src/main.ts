@@ -8,6 +8,7 @@ import { issueCommand } from "./issue.ts";
 import { landCommand } from "./land.ts";
 
 import { LocalForge } from "./forge.ts";
+import { ThreadDb, lanesCommand } from "./thread.ts";
 import { weaverCommand } from "./weaver.ts";
 import { workerCommand } from "./worker.ts";
 import { DEFAULT_DB, Store } from "./store.ts";
@@ -81,6 +82,21 @@ if (argv[0] === "weaver") {
       forge: new LocalForge({ cwd, env: process.env, now }),
     }),
   );
+}
+
+// `lanes` reads the thread record and prints it: one line per thread.
+if (argv[0] === "lanes") {
+  const threads = ThreadDb.open();
+  try {
+    process.exit(
+      lanesCommand(argv.slice(1), {
+        threads,
+        out: (line) => console.log(line),
+      }),
+    );
+  } finally {
+    threads.close();
+  }
 }
 
 if (argv[0] === "version" || argv[0] === "--version") {

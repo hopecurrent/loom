@@ -23,6 +23,7 @@ should not learn the caller's vocabulary.
 | store | `src/store.ts` | the `Jobs` need and its SQLite adapter: the one transaction that takes custody. |
 | command line | `bin/loom`, `src/cli.ts` | enqueue, claim, hold, done, fail, reap, leases, events. |
 | ledger | `src/ledger.ts`, `src/cost.ts` | what a run cost, from the first dollar. |
+| thread | `src/core/thread.ts`, `src/thread.ts` | one approved issue on one target, from approval to `main`. |
 | needs | `design/needs.md` | what the core needs, and what supplies each one. |
 | plan | `plan/` | the goal, the briefs, and the land protocol. `LANES.md` says what is open. |
 | specs | `specs/` | the normative layer: what each requirement is. |
@@ -51,6 +52,14 @@ enqueue ──▶ queued ──claim──▶ leased ──start──▶ runnin
                 ▲                │
                 └──── reap ──────┘   (lease expired: fence advances, attempt spent)
 ```
+
+A **thread** is one approved issue on one target. A job is one attempt, a fix
+is another attempt under another id, and a land is one branch; the thread holds
+those together and is the record the owner's approval is about. A thread is in
+one of six states: `waiting`, `ready`, `running`, `candidate`, `landed` or
+`parked`. `landed` is terminal, and `parked` leaves only by a person's word.
+Every move is one of the transitions in `src/core/thread.ts`; nothing else
+writes a thread.
 
 Each change of custody advances a **fence**. Every write a worker makes carries
 the fence it was granted. A worker whose lease expired and whose job was handed
@@ -103,6 +112,7 @@ landed: the gate will not invent one.
 ./bin/loom events            # the append-only record
 ./bin/loom cost report       # what the month cost
 ./bin/loom approved --repo=. # the issues the owner approved, read from main
+./bin/loom lanes             # one line per thread: state, attempts, spend
 ```
 
 `var/loom.db` is the store and `var/costs/` the monthly export; both live

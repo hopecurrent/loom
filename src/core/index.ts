@@ -9,3 +9,4 @@ export * from "./fence.ts";
 export * from "./expiry.ts";
 export * from "./select.ts";
 export * from "./gate.ts";
+export * from "./thread.ts";

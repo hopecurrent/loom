@@ -22,6 +22,7 @@ export const USAGE = `usage: loom <command>
   cost    add|report|export …   (see: loom cost --help)
   issue   check FILE…          (the sections a task file must state)
   approved --repo=PATH         (the issues the owner approved, read from main)
+  lanes   [--repo=NAME]        (the threads: issue, state, attempts, spend)
   version`;
 
 interface Args {
