@@ -219,18 +219,18 @@ test(
     assert.equal(job?.fence, 1, "the cancel advanced the fence, so the holder's write is refused");
     assert.equal(lease, false, "and the lease went with it");
 
-    // The cancelled attempt is over, so the thread has none live and goes back
-    // to `ready` with the cancel's reason: the next pass may start another one.
-    // `park` still prints only (0079), so the thread is not parked here.
+    // The cancelled attempt is over, so the thread has none live and takes the
+    // cancel's reason; then the pass's second action parks it, and the park's
+    // reason is the one the thread carries (0079).
     const thread = threadOf(f.home);
-    assert.equal(thread?.state, "ready");
+    assert.equal(thread?.state, "parked", "the park applied after the cancel");
     assert.equal(thread?.reason, `${A} is no longer approved`);
     assert.deepEqual(thread?.attempts, [`${A}-1`], "the cancelled attempt stays on the record");
 
-    // The next pass reads the same state and says the same thing: the cancel
-    // was applied once, and applying it again would change no row.
+    // The next pass reads a parked thread and gives nothing: the cancel was
+    // applied once, and a parked thread is out of the loop until a person's word.
     const again = await f.run({ main });
-    assert.deepEqual(kinds(again.lines), ["park"]);
+    assert.deepEqual(again.lines, []);
     const after = await attemptOf(f.home);
     assert.equal(after.job?.fence, 1, "a stale cancel changes nothing");
   }),

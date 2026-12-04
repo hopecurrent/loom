@@ -188,7 +188,7 @@ export interface Verdict {
 }
 
 /** One line: no newlines, no runs of space, so a reason cannot break the sentence. */
-function oneLine(text: string, max = 160): string {
+export function oneLine(text: string, max = 160): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
@@ -645,7 +645,7 @@ export function weaverIdAt(at: number): string {
   return `s${stamp}`;
 }
 
-function shellQuote(value: string): string {
+export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 

@@ -15,17 +15,18 @@
  *     the `main` commit, the day's spend from the ledger, and the caps and
  *     allowed models from the environment;
  *  4. call `decide` with the view and `now`;
- *  5. print one line per action, and apply `open-thread`, `enqueue`, `cancel`
- *     and `reap`, each in its own transaction, in the order `decide` returned
- *     them.
+ *  5. print one line per action, and apply `open-thread`, `enqueue`, `cancel`,
+ *     `reap`, `park` and `notify`, each in its own transaction, in the order
+ *     `decide` returned them.
  *
  * The tick decides nothing of its own: every answer is `decide`'s
- * (`src/core/decide.ts`). The only rows it writes are the ones those four
+ * (`src/core/decide.ts`). The only rows it writes are the ones those six
  * actions name — the thread a first pass opens, the job and the thread's move
- * that a later pass queues together, the job a `cancel` takes away, and the
- * leases a `reap` takes back — so `park`, `notify`, `land` and
- * `remove-worktree` print and change nothing. The clock is an argument, as it
- * is everywhere in the core.
+ * that a later pass queues together, the job a `cancel` takes away, the leases
+ * a `reap` takes back, and the thread a `park` stops — so `land` and
+ * `remove-worktree` print and change nothing. A `notify` writes no row at all:
+ * it hands the action's sentence to `NOTIFY_CMD`, as the weaver does. The clock
+ * is an argument, as it is everywhere in the core.
  */
 
 import { spawnSync } from "node:child_process";
@@ -44,6 +45,7 @@ import { DEFAULT_DB as LEDGER_DB, Ledger } from "./ledger.ts";
 import { resolveRepo } from "./runner.ts";
 import { DEFAULT_DB as STORE_DB, Store } from "./store.ts";
 import type { ThreadDb } from "./thread.ts";
+import { oneLine, shellQuote } from "./weaver.ts";
 import { parseDayCap, parseModelsAllowed, utcDay } from "./worker.ts";
 
 /** Where the tick's lock lives, relative to the directory loom runs in. */
@@ -375,6 +377,12 @@ export interface TickDeps {
   main?: string;
   /** The worktrees on disk. */
   worktrees?: View["worktrees"];
+  /**
+   * What decides the pass, in place of `decide`. A caller that hands one in
+   * names the actions the pass applies, so a pass can be read with nothing to
+   * do or with one action the view would not give.
+   */
+  decide?: (view: View, now: number) => Action[];
 }
 
 export interface TickResult {
@@ -395,6 +403,7 @@ export async function tick(argv: readonly string[], deps: TickDeps = {}): Promis
   const env = deps.env ?? process.env;
   const now = (deps.now ?? Date.now)();
   const out = deps.out ?? ((line: string) => console.log(line));
+  const err = deps.err ?? ((line: string) => console.error(line));
 
   const flags = parseFlags(argv);
   const repoFlag = flags.get("repo");
@@ -434,7 +443,7 @@ export async function tick(argv: readonly string[], deps: TickDeps = {}): Promis
           ...(lands === undefined ? {} : { lands }),
           ...stores,
         });
-        const actions = decide(view, now);
+        const actions = (deps.decide ?? decide)(view, now);
         for (const action of actions) {
           out(actionLine(action));
           await applyAction(action, {
@@ -445,6 +454,7 @@ export async function tick(argv: readonly string[], deps: TickDeps = {}): Promis
             cwd,
             threads: stores.threads,
             jobs: stores.jobs,
+            err,
           });
         }
         return { ran: true, actions };
@@ -500,12 +510,15 @@ export interface ApplyContext {
   cwd: string;
   threads: ThreadDb;
   jobs: Store;
+  /** Where a failed `notify` is written. Default: nothing, as a silent pass. */
+  err?: (line: string) => void;
 }
 
 /**
  * Apply one action `decide` returned, in its own transaction. `open-thread`,
- * `enqueue`, `cancel` and `reap` are the kinds the tick applies; every other
- * kind prints and nothing else, which this answers by doing nothing.
+ * `enqueue`, `cancel`, `reap`, `park` and `notify` are the kinds the tick
+ * applies; every other kind prints and nothing else, which this answers by
+ * doing nothing.
  *
  * A write the store refuses — a thread that appeared between the view and the
  * write, an attempt the thread's budget or a live job refuses, a job or a lease
@@ -534,8 +547,53 @@ export async function applyAction(action: Action, context: ApplyContext): Promis
     case "reap":
       await reapLease(action, context);
       return;
+    case "park":
+      parkThread(action, context);
+      return;
+    case "notify":
+      notifyOwner(action, context);
+      return;
     default:
       return;
+  }
+}
+
+/**
+ * A `park`: the thread stops where the action says, with its reason, and the
+ * transition is the one write — one transaction, one `thread_events` row.
+ *
+ * The store refuses a park of a landed thread, or of one already parked, and
+ * that refusal is not an error: the action was stale by the time it ran, and
+ * the thread keeps the state the store gave it.
+ */
+function parkThread(action: Extract<Action, { kind: "park" }>, context: ApplyContext): void {
+  context.threads.park(action.target, action.issue, context.now, action.reason);
+}
+
+/**
+ * A `notify`: the owner hears about an issue on this target through
+ * `NOTIFY_CMD`, when the deployment sets one, as the weaver's close does today.
+ *
+ * The sentence names the issue and the target, so a person reading it knows
+ * which brief the tick is about, and then the action's own reason. The command
+ * is trusted configuration and the sentence is quoted, so it cannot become
+ * shell syntax. A command that fails is a line on the error stream: the tick
+ * records nothing here, because there is no row a notification belongs to.
+ */
+function notifyOwner(action: Extract<Action, { kind: "notify" }>, context: ApplyContext): void {
+  const command = context.env.NOTIFY_CMD?.trim();
+  if (command === undefined || command === "") return;
+  const text = oneLine(`${action.issue} on ${action.target}: ${action.reason}`);
+  const ran = spawnSync(`${command} ${shellQuote(text)}`, [], {
+    cwd: context.cwd,
+    env: context.env,
+    shell: true,
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  if (ran.error !== undefined || ran.status !== 0) {
+    const why = ran.error?.message ?? `exit ${ran.status ?? "none"}: ${ran.stderr.trim()}`;
+    context.err?.(`loom weaver tick: ${oneLine(`NOTIFY_CMD failed: ${why}`)}`);
   }
 }
 
