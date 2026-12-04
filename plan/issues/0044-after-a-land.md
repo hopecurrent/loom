@@ -9,6 +9,8 @@ size: M
 ---
 # After a land, the worktree goes and a conflict heals
 
+Amended: 0004-2026-12-03-the-controller.md—`decide` removes a landed thread's worktree and retries a conflict (0047, 0048); this issue does not run
+
 Accepted by the owner, 2026-12-03. Written by the principal.
 
 The state root holds 32 job worktrees on 3 Dec; nothing removes one when its job

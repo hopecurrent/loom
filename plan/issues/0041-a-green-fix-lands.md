@@ -9,6 +9,8 @@ size: M
 ---
 # A green fix lands
 
+Amended: 0004-2026-12-03-the-controller.md—a fix is the thread's next attempt (0046, 0047); this issue does not run
+
 Accepted by the owner, 2026-12-03. Written by the principal.
 
 When a run fails or a land comes back red, the fix loop queues a fix job. Its id

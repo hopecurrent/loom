@@ -9,6 +9,8 @@ size: L
 ---
 # The weaver tick, one pass that a timer calls
 
+Amended: 0004-2026-12-03-the-controller.md—0048 builds the tick on the thread record and `decide`; this issue does not run
+
 Accepted by the owner, 2026-12-03. Written by the principal.
 
 A weaver today is one long command. It enqueues a batch, polls until the batch

@@ -9,6 +9,8 @@ size: M
 ---
 # The lander closes the lane
 
+Amended: 0004-2026-12-03-the-controller.md—no job edits `LANES.md` once the thread record holds the lanes (0046, 0048); this issue does not run
+
 Accepted by the owner, 2026-12-03. Written by the principal.
 
 Every job edits its own row in `LANES.md`, a file all jobs share. Two jobs that
