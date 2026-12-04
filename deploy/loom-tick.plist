@@ -6,23 +6,28 @@
   The timer lives outside loom. It supplies the moment; the tick does one pass
   and exits, and all state is in the stores, so the next tick continues where
   this one stopped. Nothing here is installed by the repository: see
-  GETTING-STARTED.md for loading it and for the cron line that does the same on
-  a server.
+  GETTING-STARTED.md for writing the copy this box installs and for the cron
+  line that does the same on a server.
 
-  The labels and paths below are the desk's layout. Change them where yours
-  differ, and change `LOOM_HOME` with them.
+  Every path is `@LOOM_HOME@`, the one setting that differs per box.
+  GETTING-STARTED.md gives the `sed` line that writes the installed copy with
+  the real path in its place.
 -->
 <plist version="1.0">
 <dict>
   <key>Label</key>
   <string>com.hopecurrent.loom-tick</string>
 
+  <!-- The command reads the deployment's environment file itself: the caps,
+       the allowed models, the agent command and the spec checkout. launchd
+       has no key for it. The file is not in the tree, because it holds this
+       box's paths and credentials. -->
   <key>ProgramArguments</key>
   <array>
     <string>/usr/bin/env</string>
     <string>bash</string>
     <string>-lc</string>
-    <string>exec "$LOOM_HOME/bin/loom" weaver tick --repo="$LOOM_PROJECT"</string>
+    <string>set -a; . "$LOOM_HOME/var/loom.env"; set +a; exec "$LOOM_HOME/bin/loom" weaver tick --repo="$LOOM_PROJECT"</string>
   </array>
 
   <key>EnvironmentVariables</key>
@@ -34,12 +39,6 @@
     <key>PATH</key>
     <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
   </dict>
-
-  <!-- The deployment's environment file: the caps, the allowed models, the
-       agent command and the spec checkout. It is not in the tree, because it
-       holds this box's paths and credentials. -->
-  <key>EnvironmentFile</key>
-  <string>@LOOM_HOME@/var/loom.env</string>
 
   <!-- Once a minute, and once at load: a tick that starts late is enough. -->
   <key>StartInterval</key>

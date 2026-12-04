@@ -87,15 +87,20 @@ ref a worktree will never see:
 Without it `base` names a commit the box does not have, and the tick finds no
 thread to open. `deploy/README.md` says the same thing under the bare clone.
 
-Load the job from the checkout, once per login:
+Load the job from the checkout, once per login. The file holds `@LOOM_HOME@`
+where a path belongs, and the `sed` line writes the installed copy with this
+checkout's own path:
 
     mkdir -p var/log
-    cp deploy/loom-tick.plist ~/Library/LaunchAgents/com.hopecurrent.loom-tick.plist
+    sed "s|@LOOM_HOME@|$PWD|g" deploy/loom-tick.plist \
+      > ~/Library/LaunchAgents/com.hopecurrent.loom-tick.plist
     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.hopecurrent.loom-tick.plist
     launchctl print gui/$(id -u)/com.hopecurrent.loom-tick   # what the timer sees
 
 It runs once at load and then every 60 seconds, and it appends to `var/log/tick.log`.
-Change the label, the paths and `LOOM_HOME` inside the copy where yours differ.
+The job names `LOOM_HOME` and `LOOM_PROJECT` in its environment, and its command
+reads `$LOOM_HOME/var/loom.env` itself: launchd has no key for an environment
+file. Change the label and `LOOM_PROJECT` inside the copy where yours differ.
 Unload it with:
 
     launchctl bootout gui/$(id -u)/com.hopecurrent.loom-tick
