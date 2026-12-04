@@ -10,6 +10,8 @@ size: S
 ---
 # The tick opens a thread and queues a job
 
+Amended: 0010-2026-12-04-a-blocked-issue-waits-for-the-land.md—the blocked-issue case moves to 0067, where a land exists
+
 Accepted by the owner, 2026-12-04, who asked for smaller issues that run side by side. Written by the principal.
 
 Amendment `0008-2026-12-04-smaller-and-side-by-side.md` split a larger issue into this one and its neighbours.
@@ -31,7 +33,7 @@ The timer and loom.
 
 ## Definition of done
 
-`./checks` exits 0. `test/tick-open.test.ts` uses a temporary repository. An approved issue becomes a thread on the first tick and a job on the second. A blocked issue starts only after its blocker lands. A tick stopped after the `open-thread` leaves a state the next tick completes. Each case fails on the base.
+`./checks` exits 0. `test/tick-open.test.ts` uses a temporary repository. An approved issue becomes a thread on the first tick and a job on the second. A tick stopped after the `open-thread` leaves a state the next tick completes. Each case fails on the base.
 
 ## Verification
 
@@ -43,6 +45,7 @@ node --test test/tick-open.test.ts
 
 ## Non-goals
 
+- A blocked issue that starts after its blocker lands (0067).
 - `cancel`, `reap`, `park`, and `notify` (0078, 0079).
 - Landing (0067).
 - Editing `LANES.md`.

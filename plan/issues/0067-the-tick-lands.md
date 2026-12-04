@@ -11,6 +11,7 @@ size: S
 # The tick lands a candidate and removes its worktree
 
 Amended: 0008-2026-12-04-smaller-and-side-by-side.md—waits on 0079, and no longer on 0066
+Amended: 0010-2026-12-04-a-blocked-issue-waits-for-the-land.md—gains the blocked-issue case from 0077
 
 Accepted by the owner, 2026-12-03. Written by the principal.
 
@@ -32,7 +33,7 @@ The tick and the forge.
 
 ## Definition of done
 
-`./checks` exits 0. `test/tick-land.test.ts` uses a fake agent and a temporary repository. An approved issue ends as a commit on `main` over successive ticks. A failed first attempt and a green second attempt end on `main`. A landed thread leaves no worktree. Each fails on the base.
+`./checks` exits 0. `test/tick-land.test.ts` uses a fake agent and a temporary repository. An approved issue ends as a commit on `main` over successive ticks. A failed first attempt and a green second attempt end on `main`. A landed thread leaves no worktree. A blocked issue starts only after its blocker lands. Each fails on the base.
 
 ## Verification
 
