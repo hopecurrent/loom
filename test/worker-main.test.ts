@@ -188,6 +188,15 @@ async function readJob(checkout: string, id: string): Promise<Job | undefined> {
   }
 }
 
+async function readJobs(checkout: string): Promise<Job[]> {
+  const store = Store.open(join(checkout, "var/loom.db"));
+  try {
+    return await store.jobs();
+  } finally {
+    store.close();
+  }
+}
+
 function readRuns(checkout: string): ReturnType<Ledger["runs"]> {
   const ledger = Ledger.open(join(checkout, "var/loom.db"));
   try {
@@ -289,6 +298,40 @@ test("an agent that commits and exits 1 leaves the job failed: the script does n
     assert.notEqual(git(repo, ["rev-parse", "job/j3"]), git(repo, ["rev-parse", "main"]), "the commit is there");
     assert.equal((await readJob(checkout, "j3"))?.state, "failed");
     assert.equal(readRuns(checkout).length, 1, "a failed run still has its row");
+  });
+});
+
+test("a failed run queues no fix: the worker leaves the issue to the tick", async () => {
+  await withTemp(async (dir) => {
+    const checkout = makeCheckout(dir);
+    const repo = makeRepo(dir);
+    const agent = writeAgent(dir, "commits-then-fails", [...COMMITS, "exit 1"]);
+    // A job whose task is an issue: the old worker's own fix loop keyed its fix
+    // task on this name. It must queue nothing now; `decide` starts the next
+    // attempt, and the tick queues it.
+    const issues = join(repo, "plan", "issues");
+    mkdirSync(issues, { recursive: true });
+    const issue = join(issues, "0099-a-task-that-fails.md");
+    writeFileSync(issue, "# A task that fails\n\n## Definition of done\n\nit passes\n");
+    await enqueue(checkout, { id: "f1", repo, task: issue });
+
+    const ran = work(checkout, dir, workerEnv(dir, agent));
+    assert.equal(ran.status, 1, "the worker's status is the run's");
+    assert.match(ran.out, /^run f1 failed exit=1 /m);
+    assert.equal((await readJob(checkout, "f1"))?.state, "failed");
+
+    const jobs = await readJobs(checkout);
+    assert.deepEqual(
+      jobs.map((job) => job.id),
+      ["f1"],
+      "a failed run queues no fix: the tick queues the next attempt",
+    );
+    assert.deepEqual(
+      jobs.filter((job) => job.source.startsWith("fix:")),
+      [],
+      "no fix task is queued",
+    );
+    assert.equal(existsSync(join(checkout, "var/fix")), false, "no fix task text is written");
   });
 });
 
