@@ -41,6 +41,9 @@ const RUN_ENV = [
   "LOOM_THINKING",
 ];
 
+/** The image a deployment pins: a repository and a digest, never a tag. */
+const PINNED_IMAGE = `loom-worker@sha256:${"a".repeat(64)}`;
+
 /**
  * A stand-in for `docker` that records its arguments, one per line, and prints
  * what the agent would print. It never starts anything.
@@ -103,9 +106,15 @@ function withRig(fn: (rig: Rig) => void): void {
         LOOM_SPEC_DIR: spec,
         LOOM_AGENT_RULES: rules,
         LOOM_AGENT_DIR: agentDir,
-        LOOM_WORKER_IMAGE: "loom-worker",
+        LOOM_WORKER_IMAGE: PINNED_IMAGE,
         LOOM_AGENT_BIN: "pi",
         LOOM_USAGE_FILE: usage,
+        LOOM_MODEL: "deepseek/deepseek-v4.1-flash-1017",
+        LOOM_THINKING: "off",
+        GIT_AUTHOR_NAME: "loom-test",
+        GIT_AUTHOR_EMAIL: "loom-test@example.com",
+        GIT_COMMITTER_NAME: "loom-test",
+        GIT_COMMITTER_EMAIL: "loom-test@example.com",
         ...extra,
       };
       for (const name of RUN_ENV) {
@@ -167,7 +176,7 @@ test("the container mounts five things and no others", () => {
     // The flags belong to `run`, so they are read between `run` and the image.
     const args = argv(rig.log);
     assert.equal(args[0], "run", `docker is asked to run a container: ${args.join(" ")}`);
-    const image = args.indexOf("loom-worker");
+    const image = args.indexOf(PINNED_IMAGE);
     assert.ok(image > 0, `the image is named: ${args.join(" ")}`);
     const flags = args.slice(1, image);
     assert.ok(flags.includes("--rm"), "the container is taken away when the agent ends");
@@ -238,6 +247,92 @@ test("a setting the run needs, unset, is a named refusal and starts no container
       assert.equal(argv(rig.log).length, 0, `no container is started with ${name} unset`);
     });
   }
+});
+
+/** The `--env NAME=VALUE` pairs of a `docker run`, parsed. */
+function environment(args: readonly string[]): Map<string, string> {
+  const found = new Map<string, string>();
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] ?? "";
+    if (arg !== "--env" && arg !== "-e") continue;
+    const value = args[i + 1] ?? "";
+    const name = value.slice(0, value.indexOf("="));
+    assert.notEqual(name, "", `an environment entry is NAME=VALUE: ${value}`);
+    found.set(name, value.slice(name.length + 1));
+    i += 1;
+  }
+  return found;
+}
+
+test("the container's environment is the settings the run needs and no others", () => {
+  withRig((rig) => {
+    const { status, stderr } = run(rig, { LOOM_OWNER_KEY: "fake-owner-key" });
+    assert.equal(status, 0, stderr);
+
+    const args = argv(rig.log);
+    const image = args.indexOf(PINNED_IMAGE);
+    assert.ok(image > 0, `the pinned image is named: ${args.join(" ")}`);
+    // Every variable is a flag of `run`, which is what docker reads them as: an
+    // entry after the image is an argument to pi.
+    const found = environment(args.slice(1, image));
+    assert.deepEqual(
+      [...found.keys()].sort(),
+      [
+        "GIT_AUTHOR_EMAIL",
+        "GIT_AUTHOR_NAME",
+        "GIT_COMMITTER_EMAIL",
+        "GIT_COMMITTER_NAME",
+        "LOOM_MODEL",
+        "LOOM_THINKING",
+        "LOOM_USAGE_FILE",
+      ].sort(),
+      `the environment is these and no others: ${JSON.stringify([...found])}`,
+    );
+    assert.equal(found.get("LOOM_MODEL"), "deepseek/deepseek-v4.1-flash-1017");
+    assert.equal(found.get("LOOM_THINKING"), "off");
+    assert.equal(found.get("GIT_AUTHOR_NAME"), "loom-test");
+    assert.equal(found.get("GIT_AUTHOR_EMAIL"), "loom-test@example.com");
+    assert.equal(found.get("GIT_COMMITTER_NAME"), "loom-test");
+    assert.equal(found.get("GIT_COMMITTER_EMAIL"), "loom-test@example.com");
+    assert.equal(found.get("LOOM_USAGE_FILE"), rig.usage);
+
+    // A variable outside the list does not reach the container, however it is
+    // spelled: the desk's environment is not handed over whole.
+    for (const name of ["LOOM_OWNER_KEY", "HOME", "PATH", "SSH_AUTH_SOCK", "LOOM_AGENT_DIR"]) {
+      assert.equal(found.has(name), false, `${name} does not reach the container`);
+    }
+    // `--env NAME` with no `=VALUE` copies the desk's variable in, so it is not
+    // used either.
+    for (let i = 0; i < args.length; i += 1) {
+      if (args[i] !== "--env" && args[i] !== "-e") continue;
+      assert.match(args[i + 1] ?? "", /=/, `every entry names its value: ${args[i + 1] ?? ""}`);
+    }
+    assert.equal(
+      args.some((arg) => arg === "--env-file" || arg === "-"),
+      false,
+      "no file and no inherited environment is passed",
+    );
+  });
+});
+
+test("an image named by tag is refused and starts no container", () => {
+  for (const tag of ["loom-worker", "loom-worker:latest", "loom-worker:1.0.0", `loom-worker@sha256:${"A".repeat(64)}`, "loom-worker@sha256:abc"]) {
+    withRig((rig) => {
+      const { status, stderr } = run(rig, { LOOM_WORKER_IMAGE: tag });
+      assert.equal(status, 2, `${tag}: ${stderr}`);
+      assert.match(stderr, /LOOM_WORKER_IMAGE=.*is not pinned by digest/, `${tag} is named`);
+      assert.equal(argv(rig.log).length, 0, `no container is started with ${tag}`);
+    });
+  }
+});
+
+test("an unset image is a named refusal and starts no container", () => {
+  withRig((rig) => {
+    const { status, stderr } = run(rig, { LOOM_WORKER_IMAGE: "" });
+    assert.equal(status, 2, stderr);
+    assert.match(stderr, /LOOM_WORKER_IMAGE is required/);
+    assert.equal(argv(rig.log).length, 0, "no container is started with no image");
+  });
 });
 
 test("the script is an executable of its own", () => {

@@ -12,9 +12,13 @@
 #   LOOM_SPEC_DIR       the spec checkout, mounted read-only     (required)
 #   LOOM_AGENT_RULES    AGENT-RULES.md, mounted read-only        (required)
 #   LOOM_AGENT_DIR      the worker's auth.json and settings.json (default var/agent)
-#   LOOM_WORKER_IMAGE   the image to run                        (default loom-worker)
+#   LOOM_WORKER_IMAGE   the image to run, by digest              (required)
 #   LOOM_AGENT_BIN      the agent, inside the image             (default pi)
 #   LOOM_USAGE_FILE     where the usage lines go                (set by the runner)
+#   LOOM_MODEL          the model the run uses                  (set by the worker)
+#   LOOM_THINKING       the thinking level                      (set by the worker)
+#   GIT_AUTHOR_NAME, GIT_AUTHOR_EMAIL, GIT_COMMITTER_NAME,
+#   GIT_COMMITTER_EMAIL the identity the run's commits carry    (set by the runner)
 #
 # The mounts are these five and no others: the worktree read-write at its own
 # path, the bare clone read-write, the two files of the worker's agent
@@ -80,7 +84,24 @@ for file in auth.json settings.json; do
   fi
 done
 
-image=${LOOM_WORKER_IMAGE:-loom-worker}
+# The image is the deployment's, named by digest and never by tag: a tag is a
+# name that moves, and the run must be the one the deployment pinned. There is
+# no default, because a default is a tag no deployment chose.
+image=${LOOM_WORKER_IMAGE:-}
+if [ -z "$image" ]; then
+  echo "agent-container.sh: LOOM_WORKER_IMAGE is required: the image to run, by digest" >&2
+  exit 2
+fi
+if [[ "$image" != *@sha256:* ]]; then
+  echo "agent-container.sh: LOOM_WORKER_IMAGE=${image} is not pinned by digest: a tag moves, and the run must be the image the deployment chose" >&2
+  exit 2
+fi
+digest=${image##*@sha256:}
+if [ -z "${image%@sha256:*}" ] || ! [[ "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "agent-container.sh: LOOM_WORKER_IMAGE=${image} is not pinned by digest: name the image as REPOSITORY@sha256:<64 lowercase hex>" >&2
+  exit 2
+fi
+
 agent=${LOOM_AGENT_BIN:-pi}
 usage=${LOOM_USAGE_FILE:-/dev/null}
 name="loom-$job"
@@ -114,14 +135,35 @@ mounts=(
   --volume "$rules:$rules:ro"
 )
 
+# The container's environment is these four and no others. The agent directory is
+# mounted, so the model and the thinking level reach the agent by name; the
+# identity is handed over because the container's home is its own; and the usage
+# file's path is the one the runner named outside. The runner's allowlist
+# (`AGENT_ENV_ALLOWLIST`) keeps the rest of this script's environment away, and
+# the list below keeps the rest of the desk's.
+env_pass=(
+  --env "LOOM_MODEL=${LOOM_MODEL:-}"
+  --env "LOOM_THINKING=${LOOM_THINKING:-}"
+  --env "GIT_AUTHOR_NAME=${GIT_AUTHOR_NAME:-}"
+  --env "GIT_AUTHOR_EMAIL=${GIT_AUTHOR_EMAIL:-}"
+  --env "GIT_COMMITTER_NAME=${GIT_COMMITTER_NAME:-}"
+  --env "GIT_COMMITTER_EMAIL=${GIT_COMMITTER_EMAIL:-}"
+  --env "LOOM_USAGE_FILE=$usage"
+)
+
 # The interpreter is started with the container's stdout on a pipe, and the
 # reading happens in this process. A stop reaches it like any other process, and
 # every line read before then is already on disk.
-exec node - "$name" "$image" "$agent" "$tree" "$task" "$log" "$usage" "${mounts[@]}" <<'JS'
+exec node - "$name" "$image" "$agent" "$tree" "$task" "$log" "$usage" "${env_pass[@]}" "${mounts[@]}" <<'JS'
 import { spawn } from "node:child_process";
 import { appendFileSync } from "node:fs";
 
-const [name, image, agent, tree, task, log, usage, ...mounts] = process.argv.slice(2);
+const [name, image, agent, tree, task, log, usage] = process.argv.slice(2);
+const rest = process.argv.slice(9);
+// The `--env NAME=VALUE` pairs come first, then the mounts.
+const firstMount = rest.findIndex((arg) => arg === "--volume" || arg === "-v");
+const env = rest.slice(0, firstMount === -1 ? rest.length : firstMount);
+const mounts = firstMount === -1 ? [] : rest.slice(firstMount);
 
 const reply = (line) => {
   let event;
@@ -157,7 +199,7 @@ const child = spawn(
   [
     "run", "--rm", "--name", name,
     "--workdir", tree,
-    ...mounts,
+    ...env, ...mounts,
     image,
     agent, task,
   ],
