@@ -6,7 +6,7 @@
   "type": "module",
   "description": "The broker, the runner, and the land.",
   "scripts": {
-    "test": "node --test \"test/**/*.test.ts\"",
+    "test": "node --test --test-timeout=${LOOM_TEST_TIMEOUT_MS:-60000} \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "check": "./checks",
     "lint": "eslint ."

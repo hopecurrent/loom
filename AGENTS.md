@@ -148,6 +148,10 @@ when it merges (`work-item-file-in-repo`).
   case this catches.
 - **Serial landing.** One candidate per step. Batching makes a failure
   ambiguous; speculation is the throughput answer, not batching.
+- **A test has a time limit.** `./checks` and the `test` script run `node --test`
+  with `--test-timeout=60000`, so a test that never ends fails rather than
+  taking the whole run with it. A slow machine sets `LOOM_TEST_TIMEOUT_MS` to
+  raise the limit.
 - **The clock is an argument.** `src/core` and `src/store.ts` never read the
   clock; every rule takes `now`. Only the command line passes `Date.now()`. This
   is what lets expiry be tested without sleeping.

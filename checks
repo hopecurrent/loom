@@ -10,7 +10,10 @@ cd "$(dirname "$0")"
 # deeper, and a lander's scratch tree has neither the spec nor `.sanitize`.
 repo="$(cd "$(git rev-parse --git-common-dir)/.." && pwd -P)"
 
-node --test "test/**/*.test.ts"
+# A test that never ends would take the whole run with it: every test has a time
+# limit. A slow machine raises it with `LOOM_TEST_TIMEOUT_MS`.
+timeout_ms="${LOOM_TEST_TIMEOUT_MS:-60000}"
+node --test --test-timeout="$timeout_ms" "test/**/*.test.ts"
 ./node_modules/.bin/eslint .
 ./node_modules/.bin/tsc --noEmit
 
