@@ -29,6 +29,9 @@ done
 
 # A worker names its model. Inheriting the owner's default is the fault this
 # prevents: the run would bill and run as whatever the owner happens to use.
+# A job may name its own model instead (`loom enqueue --model=ID`): the runner
+# runs that model, and refuses one outside LOOM_MODELS_ALLOWED below. This
+# variable is the model for a job that names none.
 export LOOM_MODEL="${LOOM_MODEL:-deepseek/deepseek-v4.1-flash-1017}"
 
 # The deployment states which models a worker may run, and the worker passes
@@ -90,8 +93,14 @@ fi
 
 # The agent is AGENT_CMD when set, else the deployment's script. The run's
 # environment is an allowlist, so the model reaches the agent in its command.
+#
+# A job may name its own model, and the runner puts it in the child's
+# environment as LOOM_JOB_MODEL. The command is read by the shell at spawn, so
+# `${LOOM_JOB_MODEL:-...}` picks the job's model when it names one and the
+# worker's otherwise. The expansion is escaped here, so it is the spawn's shell
+# that reads it: expanding it now would freeze the worker's model in.
 agent="${AGENT_CMD:-$(printf '%q' "$root/var/agent.sh")}"
-AGENT_CMD="env LOOM_MODEL=$(printf '%q' "$LOOM_MODEL") LOOM_THINKING=$(printf '%q' "$thinking") $agent"
+AGENT_CMD="env LOOM_MODEL=\"\${LOOM_JOB_MODEL:-$(printf '%q' "$LOOM_MODEL")}\" LOOM_THINKING=$(printf '%q' "$thinking") $agent"
 export AGENT_CMD
 
 # One job: claim it, run it, report it. The status is the runner's.

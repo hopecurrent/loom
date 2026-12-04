@@ -10,6 +10,7 @@ export const USAGE = `usage: loom <command>
 
   enqueue --id=ID --repo=NAME --task=PATH [--base=main] [--agent=NAME] [--priority=N]
           [--input-commit=SHA]   (with it, --task is a path inside the repository)
+          [--model=ID]           (the model this job runs; default: the worker's LOOM_MODEL)
   claim   --worker=NAME [--ttl=MS]
   hold    ID --fence=N
   done    ID --fence=N [--outcome=succeeded|failed]
@@ -83,6 +84,7 @@ export async function brokerCommand(argv: readonly string[], deps: BrokerDeps): 
           base: text(flags, "base") ?? "main",
           task: text(flags, "task") ?? "",
           inputCommit: text(flags, "input-commit") ?? null,
+          model: text(flags, "model") ?? null,
           agent: text(flags, "agent") ?? "agent",
           priority: number_(flags, "priority", 0),
           createdAt: now(),
