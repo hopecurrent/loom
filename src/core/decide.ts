@@ -18,10 +18,15 @@
  * is cancelled before the next one is enqueued from the new commit. A thread
  * that reached its budget (spend or attempts) is parked with the number in the
  * reason, and no `enqueue` is given once the day's spend reached its cap, or
- * when the job would not report the spend the cap counts. The remaining
- * signals are 0059 to 0061, one branch each.
+ * when the job would not report the spend the cap counts.
+ *
+ * Liveness and the runner are answered too: a lease past its deadline is
+ * reaped, and an attempt that failed for `configuration` or `over-budget`
+ * parks its thread, because neither is something another attempt settles. The
+ * remaining signals are 0060 and 0061, one branch each.
  */
 
+import { expired } from "./expiry.ts";
 import { isTerminal } from "./states.ts";
 import type { Job, Lease } from "./states.ts";
 import type { Thread } from "./thread.ts";
@@ -124,6 +129,52 @@ function liveJob(thread: Thread, view: View): Job | undefined {
     if (job !== undefined && !isTerminal(job.state)) return job;
   }
   return undefined;
+}
+
+/**
+ * The reasons a run gives when another attempt by the same agent cannot help:
+ * a deployment that names nothing, or a cap the run passed. Both park the
+ * thread, and neither is retried.
+ */
+const RUNNER_STOPS: readonly string[] = ["configuration", "over-budget"];
+
+/**
+ * The leases past their deadline, one `reap` each.
+ *
+ * A lease on a job that has already ended is left alone: the attempt is over,
+ * so the lease is a row the store's own reap took back, and reaping it again
+ * would say a run is still being waited on when none is. Expiry is inclusive,
+ * so a lease at `until` is reaped.
+ */
+function reaps(view: View, now: number): Action[] {
+  const actions: Action[] = [];
+  for (const lease of view.leases) {
+    if (!expired(lease, now)) continue;
+    const job = view.jobs.find((found) => found.id === lease.jobId);
+    if (job === undefined || isTerminal(job.state)) continue;
+    actions.push({
+      kind: "reap",
+      job: lease.jobId,
+      reason: `${lease.jobId} held by ${lease.worker} was not held by ${lease.until}`,
+    });
+  }
+  return actions;
+}
+
+/**
+ * The reasons the thread's finished attempts failed for that end it. A job
+ * records no reason of its own, so the thread's own `reason` is what the last
+ * result wrote; an attempt that is still live has no result yet.
+ */
+function runnerStops(thread: Thread, view: View): string[] {
+  const jobs = new Map(view.jobs.map((job) => [job.id, job]));
+  const ended = thread.attempts.some((id) => {
+    const job = jobs.get(id);
+    return job !== undefined && job.state === "failed";
+  });
+  if (!ended) return [];
+  const reason = thread.reason ?? "";
+  return RUNNER_STOPS.includes(reason) ? [reason] : [];
 }
 
 /** The thread for one issue on one target, or `undefined` when there is none. */
@@ -239,6 +290,17 @@ function threadActions(view: View, issue: ApprovedView): Action[] {
       },
     ];
   }
+  const stops = runnerStops(thread, view);
+  if (stops.length > 0) {
+    return [
+      {
+        kind: "park",
+        target: thread.target,
+        issue: thread.issue,
+        reason: `${thread.issue} failed with the reason ${stops[0]}; no retry settles it`,
+      },
+    ];
+  }
   if (thread.state === "waiting") return [];
   if (!blockersLanded(view, issue.target, issue.blockedBy)) return [];
 
@@ -293,12 +355,17 @@ function threadActions(view: View, issue: ApprovedView): Action[] {
 /**
  * What to do next, given one view and the time.
  *
- * A pure function of `(view, now)`: it reads the approved issues, the threads
- * and the jobs, and returns the actions the next tick applies. Nothing is
- * applied here, and no rule reads the clock; `now` is in the signature for the
- * signals that need it (0059), not for these.
+ * A pure function of `(view, now)`: it reads the approved issues, the threads,
+ * the jobs and the leases, and returns the actions the next tick applies.
+ * Nothing is applied here, and no rule reads the clock: `now` is the caller's,
+ * and expiry is decided against it.
+ *
+ * The lease reaps come first: a lease past its deadline is custody the fleet
+ * has already lost, whatever the threads say about their attempts.
  */
 export function decide(view: View, now: number): Action[] {
-  void now;
-  return view.approved.flatMap((issue) => threadActions(view, issue));
+  return [
+    ...reaps(view, now),
+    ...view.approved.flatMap((issue) => threadActions(view, issue)),
+  ];
 }

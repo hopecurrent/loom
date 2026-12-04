@@ -711,6 +711,89 @@ test("an enqueue never names a model outside the allowed list", () => {
 });
 
 /* ------------------------------------------------------------------ *
+ * Liveness: a lease past its deadline is reaped.
+ * ------------------------------------------------------------------ */
+
+/** A lease on `jobId`, held by one worker until `until`. */
+function lease(jobId: string, until: number): Lease {
+  return { jobId, worker: "a-worker", fence: 0, until, repo: TARGET };
+}
+
+test("a lease past its deadline gives reap", () => {
+  const model = modelWith("running");
+  model.jobs.set("job-i1", { ...job("job-i1", TARGET, START_AT), state: "leased" });
+  model.leases.set("job-i1", lease("job-i1", START_AT - 1));
+  const actions = decide(viewOf(model), START_AT).filter((action) => action.kind === "reap");
+  assert.deepEqual(actions, [
+    {
+      kind: "reap",
+      job: "job-i1",
+      reason: `job-i1 held by a-worker was not held by ${START_AT - 1}`,
+    },
+  ]);
+});
+
+test("a lease at its deadline is reaped, and one before it is not", () => {
+  const model = modelWith("running");
+  model.jobs.set("job-i1", { ...job("job-i1", TARGET, START_AT), state: "leased" });
+  model.leases.set("job-i1", lease("job-i1", START_AT));
+  assert.deepEqual(decide(viewOf(model), START_AT).map((action) => action.kind), ["reap"]);
+
+  model.leases.set("job-i1", lease("job-i1", START_AT + 1));
+  assert.deepEqual(decide(viewOf(model), START_AT).filter((action) => action.kind === "reap"), []);
+});
+
+test("a lease on a job that already ended is not reaped", () => {
+  const model = modelWith("candidate");
+  model.jobs.set("job-i1", { ...job("job-i1", TARGET, START_AT), state: "succeeded" });
+  model.leases.set("job-i1", lease("job-i1", START_AT - 1));
+  assert.deepEqual(decide(viewOf(model), START_AT).filter((action) => action.kind === "reap"), []);
+});
+
+/* ------------------------------------------------------------------ *
+ * Runner: a run that failed for a reason no attempt settles is parked.
+ * ------------------------------------------------------------------ */
+
+/** A thread whose one attempt ended `failed`, with the reason the result wrote. */
+function failedRun(reason: string): Model {
+  const model = emptyModel();
+  model.approved.set("i1", approved("i1"));
+  const opened = must(open({
+    target: TARGET,
+    issue: "i1",
+    inputCommit: COMMIT,
+    model: MODEL,
+    budgetMicroUsd: 5_000_000,
+    budgetAttempts: 2,
+    state: "ready",
+    createdAt: START_AT,
+  }));
+  const running = must(start(opened, START_AT, "i1-1"));
+  model.threads.set(key(TARGET, "i1"), must(fail(running, START_AT + 1, reason)));
+  model.jobs.set("i1-1", { ...job("i1-1", TARGET, START_AT), state: "failed" });
+  return model;
+}
+
+test("an attempt that failed for configuration or over-budget gives park, and no retry", () => {
+  for (const reason of ["configuration", "over-budget"]) {
+    const actions = decide(viewOf(failedRun(reason)), START_AT);
+    assert.deepEqual(actions, [
+      {
+        kind: "park",
+        target: TARGET,
+        issue: "i1",
+        reason: `i1 failed with the reason ${reason}; no retry settles it`,
+      },
+    ], `${reason} did not park i1`);
+  }
+});
+
+test("an attempt that failed for any other reason is retried, not parked", () => {
+  const actions = decide(viewOf(failedRun("the run was stopped")), START_AT);
+  assert.deepEqual(actions.map((action) => action.kind), ["enqueue"]);
+});
+
+/* ------------------------------------------------------------------ *
  * Invariant 3: a thread's attempts and spend never pass its budget.
  * ------------------------------------------------------------------ */
 
