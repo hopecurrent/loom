@@ -38,6 +38,82 @@ line is on disk before the next one is read, so a run that is stopped mid-way
 still says what it spent. A script that writes the usage only after the agent
 has ended by itself says a stopped run cost nothing.
 
+## An agent in a container
+
+The agent script a deployment runs today, `var/agent.sh`, starts pi on the desk
+under `sandbox-exec`, and its agent directory reaches the owner's own
+`~/.pi/agent`. `deploy/agent-container.sh` is the script that runs the agent in
+a container instead, with five mounts and no others: the worktree read-write,
+the bare clone read-write, the worker's `auth.json` and `settings.json`
+read-only, the spec read-only, and `AGENT-RULES.md` read-only. The desk's home,
+`~/.pi`, and every other repository reach it nowhere. The image is
+`deploy/worker.Dockerfile`: Node 24, git, and pi at the version the file pins,
+and nothing copied from the desk.
+
+A container runtime that holds a Linux kernel: Colima on macOS. Start it and
+give it room, because a run holds a worktree and a build in it, and a Colima
+with the default memory stops a run that a desk would finish.
+
+    colima start --cpu 4 --memory 8
+    docker info >/dev/null && echo running
+
+Build the image from the checkout:
+
+    docker build -f deploy/worker.Dockerfile -t loom-worker .
+
+Record the digest of what was built, as `REPOSITORY@sha256:<64 lowercase hex>`,
+where the deployment keeps its pins. The agent script refuses a tag, because a
+tag moves and a run must be the image the deployment chose:
+
+    docker image inspect --format '{{index .RepoDigests 0}}' loom-worker
+    # loom-worker@sha256:…
+
+A rebuild under the same tag gets a new digest. Change the pin and the
+Dockerfile together, so the deployment and the image that built it are one
+commit.
+
+Point the deployment at the script and the image. These are the settings
+`deploy/agent-container.sh` reads, and the ones a run needs on top of the
+worker's own:
+
+    AGENT_CMD=/srv/loom/deploy/agent-container.sh
+    LOOM_WORKER_IMAGE=loom-worker@sha256:…   # the digest recorded above
+    LOOM_AGENT_DIR=/srv/loom/var/agent       # the worker's auth.json and settings.json
+    LOOM_SPEC_DIR=/path/to/spec              # the spec checkout, read-only in the run
+    LOOM_AGENT_RULES=/path/to/AGENT-RULES.md # read-only in the run
+    LOOM_AGENT_BIN=pi                        # the agent, inside the image
+
+The runner keeps the rest of the environment away from a run, and the script
+keeps away the rest of the desk's: the model, the thinking level, the git
+identity and the usage file's path are the only variables the container gets.
+A stop reaches the container: the runner sends `SIGTERM` to the run's process
+group, the script turns it into `docker stop loom-<job id>`, and `SIGKILL`
+follows the grace if the container is still there.
+
+The secret stays out of the tree. `auth.json` holds the worker's own key, and
+`loom worker check` refuses one that is the owner's, or an OAuth token that
+would bill the owner's account.
+
+### One real run, on the desk
+
+`test/container-smoke.test.ts` runs one job through `bin/loom-worker` and the
+container script: a clone of this checkout with a fake brief that asks for one
+commit, and a job enqueued on it for `bin/loom-worker` to claim. It costs one
+model call, so it is skipped unless it is asked for, and it is not part of
+`./checks`.
+
+    LOOM_CONTAINER_SMOKE=1 \
+    LOOM_WORKER_IMAGE=loom-worker@sha256:… \
+    LOOM_SPEC_DIR=/path/to/spec \
+    LOOM_AGENT_RULES=/path/to/AGENT-RULES.md \
+    node --test test/container-smoke.test.ts
+
+It asserts that the job's branch holds a commit the base does not, and that
+`docker ps -a` shows no `loom-` container afterwards. `LOOM_AGENT_DIR`
+defaults to `var/agent`, and `LOOM_SMOKE_MODEL` names the model the run uses.
+The worker's store, worktree and log are under a temporary directory the case
+removes at the end, and a failing case prints the run's log.
+
 ## A checkout the lander pushes to
 
 `loom land` merges `main` into a branch, runs the checks, and pushes the

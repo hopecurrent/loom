@@ -43,7 +43,7 @@ never asks where a value came from.
 | --- | --- | --- |
 | core | states, fence, expiry, selection, the decision | pure functions |
 | store | custody and the event log | one writer and one transaction |
-| runner | one job in one worktree | child process in its own group |
+| runner | one job in one worktree | child process in its own group, in a container |
 | land | merge, test, push | one lock and one candidate |
 | thread | one approved issue on one target, from approval to `main` | a pure transition and one transaction |
 | tick | one pass of the timer: the view, `decide`, the actions | one lock, one action per transaction |
@@ -126,6 +126,40 @@ Today the owner's machine runs the broker, the runner, and the lander. The
 durable state is one SQLite file and the git remote. `deploy/` holds a systemd
 unit and a worker image for a Linux box. A sandbox would replace the runner
 adapter and nothing else.
+
+### Where the agent runs
+
+The agent runs in a container, beside loom and not inside it. The runner spawns
+one command and reads its result; that command is the deployment's agent
+script, and `deploy/agent-container.sh` is the script that starts a container.
+Loom learns nothing about the harness from it: no mount, no image and no
+variable is loom's to decide.
+
+The container holds only what the run needs. Its mounts are the worktree
+read-write, the job's bare clone read-write, the worker's `auth.json` and
+`settings.json` read-only, the spec checkout read-only, and `AGENT-RULES.md`
+read-only. The desk's home, the owner's `~/.pi/agent`, and every other
+repository on the desk reach it nowhere, and the only variables it gets are the
+model, the thinking level, the git identity and the usage file's path.
+
+The image is the deployment's, named by digest and never by tag, and
+`deploy/worker.Dockerfile` builds it: Node 24, git, and pi at a pinned version,
+with nothing copied from the desk. The container runtime is Colima on macOS.
+
+A run ends with its container. `docker run` carries `--rm`, and a stop the
+runner sends reaches the container as `docker stop loom-<job id>`, so a
+cancelled, timed-out or over-budget run leaves neither a process nor a
+container behind.
+
+The agent's home inside the container is the image's, not the desk's: the
+worker's agent directory is two files and not a directory that reaches the
+owner's. `GETTING-STARTED.md` gives the build, the digest, the runtime and the
+settings, and `test/container-smoke.test.ts` runs one real job through them
+when the principal asks for it.
+
+The container is not the whole sandbox. The threat model's other boundaries
+stay where they were: the agent's write to `main` is refused by a credential it
+does not hold, and a land is still one lock and one tested tree.
 
 ## Crosscutting concepts
 
