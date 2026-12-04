@@ -44,13 +44,13 @@ A lane opens, starts and closes with a commit that changes its row
 | 0051 | a worker claims nothing after the day's cap | session | waiting | 0050 | — | `plan/issues/0051-the-day-cap.md` |
 | 0052 | a stopped run still records what it spent | session | waiting | 0051 | — | `plan/issues/0052-a-stopped-run-records-its-spend.md` |
 | 0053 | a run stops when it passes its cap | session | waiting | 0052 | — | `plan/issues/0053-the-run-cap.md` |
-| 0054 | the issue check refuses a large issue | session | open | — | — | `plan/issues/0054-the-issue-check-refuses-a-large-issue.md` |
-| 0056 | decide takes a view and returns actions | session | open | — | — | `plan/issues/0056-decide-the-view-and-the-actions.md` |
-| 0057 | decide opens a thread and starts it when its blockers land | session | waiting | 0056 | — | `plan/issues/0057-decide-intent-and-value.md` |
-| 0058 | decide parks at the budget and starts no run at the day's cap | session | waiting | 0057 | — | `plan/issues/0058-decide-budget-and-cost.md` |
-| 0059 | decide reaps a dead lease and parks a run that cannot work | session | waiting | 0058 | — | `plan/issues/0059-decide-liveness-and-runner.md` |
-| 0060 | decide retries a refused land and parks a green run with no candidate | session | waiting | 0059 | — | `plan/issues/0060-decide-gate-canon-and-evidence.md` |
-| 0061 | decide lands the oldest candidate and cleans up after it | session | waiting | 0060 | — | `plan/issues/0061-decide-done-and-owner.md` |
+| 0054 | the issue check refuses a large issue | session | done | — | main | `plan/issues/0054-the-issue-check-refuses-a-large-issue.md` |
+| 0056 | decide takes a view and returns actions | session | done | — | main | `plan/issues/0056-decide-the-view-and-the-actions.md` |
+| 0057 | decide opens a thread and starts it when its blockers land | session | done | — | main | `plan/issues/0057-decide-intent-and-value.md` |
+| 0058 | decide parks at the budget and starts no run at the day's cap | session | done | — | main | `plan/issues/0058-decide-budget-and-cost.md` |
+| 0059 | decide reaps a dead lease and parks a run that cannot work | session | done | — | main | `plan/issues/0059-decide-liveness-and-runner.md` |
+| 0060 | decide retries a refused land and parks a green run with no candidate | session | done | — | main | `plan/issues/0060-decide-gate-canon-and-evidence.md` |
+| 0061 | decide lands the oldest candidate and cleans up after it | session | done | — | main | `plan/issues/0061-decide-done-and-owner.md` |
 | 0062 | the job names its input commit | session | waiting | 0053 | — | `plan/issues/0062-the-job-names-its-input-commit.md` |
 | 0063 | the job names its model | session | waiting | 0062 | — | `plan/issues/0063-the-job-names-its-model.md` |
 | 0064 | a green result names its branch and head | session | waiting | 0063 | — | `plan/issues/0064-a-result-names-its-candidate.md` |
