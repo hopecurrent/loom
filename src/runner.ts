@@ -1008,6 +1008,9 @@ export async function runJob(
   const stop = new AbortController();
   let error: string | null = null;
   let reason: FailureReason | null = null;
+  // What the agent is handed: the job's task as it stands, or, when the job
+  // names an input commit, the file at that path inside the worktree.
+  let taskPath = job.task;
 
   let holdTimer: NodeJS.Timeout | undefined;
   try {
@@ -1027,6 +1030,9 @@ export async function runJob(
       logPath,
     });
     appendLog(logPath, `loom: worktree ${prepared.path} branch ${prepared.branch}`);
+    if (job.inputCommit !== null) {
+      taskPath = inputCommitPath(job, prepared.path, logPath);
+    }
 
     const command = env.AGENT_CMD?.trim();
     if (command === undefined || command === "") {
@@ -1052,7 +1058,7 @@ export async function runJob(
       LOOM_JOB_FENCE: String(lease.fence),
       LOOM_REPO: job.repo,
       LOOM_BASE: job.base,
-      LOOM_TASK: job.task,
+      LOOM_TASK: taskPath,
       LOOM_WORKTREE: prepared.path,
       LOOM_LOG: logPath,
       LOOM_USAGE_FILE: usageFile(logPath),
@@ -1079,7 +1085,7 @@ export async function runJob(
     agent = await runAgent({
       command,
       worktree: prepared.path,
-      task: job.task,
+      task: taskPath,
       logPath,
       env: childEnv,
       timeoutMs,
@@ -1273,6 +1279,100 @@ function issueText(job: Job): string {
   } catch {
     return "";
   }
+}
+
+/** The commit the working tree is on, read in that tree. */
+function headCommit(worktree: string): string {
+  return git(["-C", worktree, "rev-parse", "HEAD"], worktree);
+}
+
+/**
+ * The brief this run reads, as the job's input commit holds it.
+ *
+ * With an input commit the task is a path inside the repository, and the file
+ * the run reads must be the one that commit holds. The check comes before the
+ * agent starts: a worktree whose task differs from the file its commit holds is
+ * reading something no commit names, which is the fault the input commit exists
+ * to prevent (`JOB-input-commit`).
+ *
+ * The check does not assume the worktree is cut from the input commit: the
+ * commit the job names may be the base or an ancestor of it, and what is
+ * compared is the file, not the tree.
+ */
+function inputCommitPath(job: Job, worktree: string, logPath: string): string {
+  const commit = (job.inputCommit ?? "").trim();
+  if (commit === "") {
+    throw new ConfigurationError("the job names an empty input commit");
+  }
+  const root = git(["-C", worktree, "rev-parse", "--show-toplevel"], worktree);
+  const relative = normalizeTaskPath(job.task, commit);
+  appendLog(logPath, `loom: input commit ${commit} task ${relative}`);
+  const path = join(root, relative);
+  if (!sameFile(path, worktree, commit, relative, logPath)) {
+    const head = headCommit(worktree);
+    appendLog(
+      logPath,
+      `loom: the task at ${relative} does not match input commit ${commit}; the worktree is on ${head}`,
+    );
+    throw new ConfigurationError(
+      `task ${relative} does not match input commit ${commit}: the file at that path in the worktree ` +
+        "is not the one that commit holds",
+    );
+  }
+  return path;
+}
+
+/**
+ * The task path as a path inside the repository. A relative path is taken as it
+ * is; an absolute path, or one that climbs out of the tree, names something no
+ * input commit holds.
+ */
+function normalizeTaskPath(task: string, commit: string): string {
+  const relative = task.replace(/^\.\//, "");
+  const climbs = relative.split(/[\\/]/).includes("..");
+  if (isAbsolute(relative) || climbs) {
+    throw new ConfigurationError(
+      `task ${task} is not a path inside the repository, which an input commit ` +
+        `(${commit}) requires`,
+    );
+  }
+  return relative;
+}
+
+/** What a commit holds at `relative`, as bytes: `undefined` when it holds nothing. */
+function fromCommit(worktree: string, commit: string, relative: string): Buffer | undefined {
+  const shown = spawnSync("git", ["-C", worktree, "show", `${commit}:${relative}`], {
+    env: gitEnvironment(),
+  });
+  if (shown.error !== undefined || shown.status !== 0) return undefined;
+  return shown.stdout;
+}
+
+/**
+ * Whether the file at `relative` in the worktree holds what `commit` holds
+ * there. A file absent from the commit, absent from the worktree, or with
+ * different bytes is a mismatch.
+ */
+function sameFile(
+  path: string,
+  worktree: string,
+  commit: string,
+  relative: string,
+  logPath: string,
+): boolean {
+  const inCommit = fromCommit(worktree, commit, relative);
+  if (inCommit === undefined) {
+    appendLog(logPath, `loom: input commit ${commit} holds no ${relative}`);
+    return false;
+  }
+  let onDisk: Buffer;
+  try {
+    onDisk = readFileSync(path);
+  } catch {
+    appendLog(logPath, `loom: the worktree holds no ${relative}`);
+    return false;
+  }
+  return inCommit.equals(onDisk);
 }
 
 async function heal(failure: Failure, job: Job, context: HealContext): Promise<FixResult> {

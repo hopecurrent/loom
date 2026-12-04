@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   repo         TEXT    NOT NULL,
   base         TEXT    NOT NULL,
   task         TEXT    NOT NULL,
+  input_commit TEXT,
+        -- the commit the task file is read from; null reads it where it is
   agent        TEXT    NOT NULL,
   priority     INTEGER NOT NULL DEFAULT 0,
   attempts     INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),

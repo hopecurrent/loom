@@ -5,12 +5,12 @@ budget: 1
 touches: [src/weaver.ts, src/fix.ts, src/main.ts, src/worker.ts, test/weaver.test.ts, test/fix.test.ts, README.md, AGENTS.md, DESIGN.md, plan/PROTOCOL.md]
 brief: plan/issues/0068-the-old-weaver-leaves.md
 resolves: []
-approved: 2026-12-03
 size: M
 ---
 # The batch weaver and the fix store leave
 
-Accepted by the owner, 2026-12-03. Written by the principal.
+Amended: 0008-2026-12-04-smaller-and-side-by-side.md—split into 0080 to 0083; this issue does not run
+
 
 A weaver today is one long command that polls a batch and exits. Loom must also run where no process lives for long. A timer outside loom calls one command, and that command does one pass.
 

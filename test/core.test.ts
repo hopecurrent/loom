@@ -27,6 +27,7 @@ function job(id: string, repo: string, priority: number, createdAt: number): Job
     repo,
     base: "main",
     task: "task.md",
+    inputCommit: null,
     agent: "worker",
     priority,
     attempts: 0,
