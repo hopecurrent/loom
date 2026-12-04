@@ -225,10 +225,30 @@ child.on("error", (error) => {
   process.exit(1);
 });
 
+// The runner stops the process group: this process hears the SIGTERM and stops
+// the container. `SIGTERM` to `docker run` alone leaves the agent inside it
+// running, so the stop is asked of docker, once, by the container's name.
+let stopping = false;
+const stopContainer = () => {
+  if (stopping) return;
+  stopping = true;
+  const stop = spawn("docker", ["stop", name], { stdio: ["ignore", "ignore", "inherit"] });
+  // The run's outcome is the script's to report, not the stop's: a docker that
+  // is missing here does not change the exit status below.
+  stop.on("error", (error) => {
+    process.stderr.write(`agent-container.sh: could not stop the container: ${String(error)}\n`);
+  });
+};
+for (const signal of ["SIGTERM", "SIGINT"]) {
+  process.on(signal, () => stopContainer());
+}
+
 const status = await new Promise((settle) => {
   child.on("close", (code, signal) => {
     settle(code ?? (signal === "SIGTERM" ? 143 : 1));
   });
 });
-process.exit(status);
+// A stopped run is reported as one: the container ended because the script was
+// asked to stop, whatever status the remaining agent left behind.
+process.exit(stopping ? 143 : status);
 JS

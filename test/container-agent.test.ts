@@ -9,7 +9,7 @@
 // AGENT-RULES.md. The container runtime is a stand-in that records its
 // arguments, so this test runs anywhere and starts no container.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -47,14 +47,24 @@ const PINNED_IMAGE = `loom-worker@sha256:${"a".repeat(64)}`;
 /**
  * A stand-in for `docker` that records its arguments, one per line, and prints
  * what the agent would print. It never starts anything.
+ *
+ * Each call is also appended whole to `calls`, one line per call, so a call the
+ * `argv` file has already been overwritten by is still there. With
+ * `FAKE_DOCKER_WAITS=1` a `run` call is a container that keeps running until a
+ * `stop` call takes it away.
  */
 const FAKE_DOCKER = `#!/bin/sh
 log="\${FAKE_DOCKER_LOG:?}"
 : >"$log/argv"
 for arg in "$@"; do printf '%s\\n' "$arg" >>"$log/argv"; done
+printf '%s\\n' "$*" >>"$log/calls"
 if [ "\${1:-}" = "run" ]; then
   if [ -n "\${FAKE_DOCKER_REPLIES:-}" ]; then cat "$FAKE_DOCKER_REPLIES"; fi
+  if [ "\${FAKE_DOCKER_WAITS:-}" = "1" ]; then
+    while [ ! -f "$log/stopped" ]; do sleep 0.05; done
+  fi
 fi
+if [ "\${1:-}" = "stop" ]; then : >"$log/stopped"; fi
 exit 0
 `;
 
@@ -72,9 +82,10 @@ interface Rig {
   env: (extra?: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
 }
 
-function withRig(fn: (rig: Rig) => void): void {
+/** A rig's directory and the paths in it, made fresh, with nothing run yet. */
+function makeRig(): Rig {
   const dir = mkdtempSync(join(tmpdir(), "loom-container-agent-"));
-  try {
+  {
     const bin = join(dir, "bin");
     const log = join(dir, "log");
     mkdirSync(bin);
@@ -124,15 +135,39 @@ function withRig(fn: (rig: Rig) => void): void {
       return env;
     };
 
-    fn({ dir, bin, log, tree, repo, agentDir, spec, rules, task, usage, env: rigEnv });
+    return { dir, bin, log, tree, repo, agentDir, spec, rules, task, usage, env: rigEnv };
+  }
+}
+
+function withRig(fn: (rig: Rig) => void): void {
+  const rig = makeRig();
+  try {
+    fn(rig);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(rig.dir, { recursive: true, force: true });
+  }
+}
+
+/** `withRig` for a body that awaits: the rig is taken away when the body ends. */
+async function withRigAsync(fn: (rig: Rig) => Promise<void>): Promise<void> {
+  const rig = makeRig();
+  try {
+    await fn(rig);
+  } finally {
+    rmSync(rig.dir, { recursive: true, force: true });
   }
 }
 
 /** What the stand-in was asked, as the arguments of its last call. */
 function argv(log: string): string[] {
   const file = join(log, "argv");
+  if (!existsSync(file)) return [];
+  return readFileSync(file, "utf8").split("\n").filter((line) => line !== "");
+}
+
+/** Every call the stand-in was asked for, one line per call, in order. */
+function calls(log: string): string[] {
+  const file = join(log, "calls");
   if (!existsSync(file)) return [];
   return readFileSync(file, "utf8").split("\n").filter((line) => line !== "");
 }
@@ -332,6 +367,63 @@ test("an unset image is a named refusal and starts no container", () => {
     assert.equal(status, 2, stderr);
     assert.match(stderr, /LOOM_WORKER_IMAGE is required/);
     assert.equal(argv(rig.log).length, 0, "no container is started with no image");
+  });
+});
+
+/** The most a case waits for a file to hold what it is waiting for. */
+const POLL_LIMIT_MS = 10_000;
+
+/** Wait, without a fixed sleep, until `seen` has something in it. */
+async function until(seen: () => string[], what: string): Promise<string[]> {
+  const deadline = Date.now() + POLL_LIMIT_MS;
+  for (;;) {
+    const found = seen();
+    if (found.length > 0) return found;
+    if (Date.now() >= deadline) {
+      assert.fail(`${what} did not appear within ${POLL_LIMIT_MS} ms`);
+    }
+    await new Promise((settle) => setTimeout(settle, 10));
+  }
+}
+
+test("a stop stops the container the run started", async () => {
+  await withRigAsync(async (rig) => {
+    const ran = spawn(join(script), [rig.tree, rig.task, join(rig.dir, "run.log")], {
+      cwd: rig.dir,
+      env: rig.env({ FAKE_DOCKER_WAITS: "1" }),
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let stderr = "";
+    ran.stderr.setEncoding("utf8");
+    ran.stderr.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    const closed = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((settle) => {
+      ran.on("close", (code, signal) => settle({ code, signal }));
+    });
+
+    try {
+      // The container is running when the `run` call is recorded, and not
+      // before: the stop is sent to a script that has a container to stop.
+      const asked = await until(
+        () => calls(rig.log).filter((line) => line === "run" || line.startsWith("run ")),
+        "the `docker run` call",
+      );
+      assert.equal(asked.length, 1, `one container is started: ${asked.join(", ")}`);
+
+      ran.kill("SIGTERM");
+      const { code, signal } = await closed;
+      assert.equal(signal, null, "the script ends by itself, not by the signal");
+      assert.equal(code, 143, `a stopped script exits 143: ${stderr}`);
+
+      assert.ok(
+        calls(rig.log).includes("stop loom-j1"),
+        `the stop names the run's container: ${JSON.stringify(calls(rig.log))}`,
+      );
+    } finally {
+      ran.kill("SIGKILL");
+      await closed;
+    }
   });
 });
 
