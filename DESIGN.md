@@ -40,7 +40,7 @@ never asks where a value came from.
 
 | part | job | pattern |
 | --- | --- | --- |
-| core | states, fence, expiry, selection | pure functions |
+| core | states, fence, expiry, selection, the decision | pure functions |
 | store | custody and the event log | one writer and one transaction |
 | runner | one job in one worktree | child process in its own group |
 | land | merge, test, push | one lock and one candidate |
@@ -89,6 +89,23 @@ that can push `main` from a worker.
 5. `loom land` merges `main` into the branch and runs `.loom/checks` from `main`.
 6. A green tree pushes to `main`. A red tree pushes nothing and records the
    failing check.
+
+### The decision
+
+`src/core/decide.ts` exports `decide(view, now)`. It reads one `View` — the
+approved issues, the threads, the jobs and leases, the target's `main` commit,
+the day's spend and cap, and the allowed models — and returns the `Action`s the
+next tick applies: `open-thread`, `enqueue`, `cancel`, `reap`, `land`, `park`,
+`remove-worktree`, and `notify`. Each action names the ids it needs and one
+line for a person.
+
+The function is pure, with no clock, no store and no git: the caller builds the
+view and passes `now`, so two calls with the same view return the same actions.
+Today it returns none. The signals (0057 to 0061) are added one branch each.
+
+The tick makes no decision of its own. It reads the stores into a view, calls
+`decide`, applies each action in its own transaction, and prints what it did;
+anything an action needs decided is decided here, where a test can call it.
 
 ## Deployment view
 
