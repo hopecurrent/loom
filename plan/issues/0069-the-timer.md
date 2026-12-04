@@ -1,6 +1,6 @@
 ---
 id: 0069-the-timer
-blocked-by: [0067-the-tick-lands]
+blocked-by: []
 budget: 1
 touches: [GETTING-STARTED.md, deploy/loom-tick.plist, deploy/README.md]
 brief: plan/issues/0069-the-timer.md
@@ -9,6 +9,8 @@ approved: 2026-12-03
 size: S
 ---
 # The docs show the timer that calls the tick
+
+Amended: 0008-2026-12-04-smaller-and-side-by-side.md—waits on no issue, and runs beside the tick
 
 Accepted by the owner, 2026-12-03. Written by the principal.
 
