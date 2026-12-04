@@ -70,23 +70,16 @@ already in `specs/05-protocol.md`, and it holds whoever implements the door.
 
 ## Where you work
 
-Work in a worktree. `~/hopecurrent/loom` is the primary checkout: read there,
-and do not commit there. A commit made there parks the one tree every session
-and the owner read on a branch nobody named, and the next session inherits it.
+Work in the worktree loom started you in, and commit on its current branch.
+Do not make a branch, switch to another one, push, or merge. Loom made the
+worktree and the branch for this job, and it reads your commit from that
+branch.
 
-```sh
-git -C ~/hopecurrent/loom worktree add -b <lane> ~/hopecurrent/loom-<lane> main
-cd ~/hopecurrent/loom-<lane>
-npm ci        # once per worktree; half a second from the npm cache
-```
+Run `npm ci` once if `node_modules/` is missing. `./checks` needs `eslint` and
+`tsc` from it.
 
-Run `npm ci` in a new worktree. Git ignores `node_modules/`, so a fresh
-worktree has none, and `./checks` needs `eslint` and `tsc` from it. It took half
-a second here, from the npm cache. `.githooks/pre-commit` refuses a commit made
-in the primary checkout on a branch; that is the rule, not a warning.
-
-Name the branch in the `LANES.md` row before the first commit, and close the row
-when it merges (`work-item-file-in-repo`).
+A session that works by hand, with no job from loom, follows "Working by hand"
+in `CONTRIBUTING.md`.
 
 ## Rules of this repo
 
