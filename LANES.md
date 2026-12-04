@@ -66,6 +66,7 @@ A lane opens, starts and closes with a commit that changes its row
 | 0074 | one real run in a container, and the docs for it | session | waiting | 0073 | — | `plan/issues/0074-one-real-run-in-a-container.md` |
 | 0014 | where a session works: a worktree, and a hook that refuses the primary one | session | done | none | main | `plan/issues/0014-where-a-session-works.md` |
 | 0015 | the bar survives the desk: a lane row closes when its branch merges, and a run's work dir stays out of both | session | done | — | main | `plan/issues/0015-the-bar-survives-the-desk.md` |
+| 0075 | a test has a time limit | session | open | — | — | `plan/issues/0075-a-test-has-a-time-limit.md` |
 | docs-workflow | The broker and canonizer model, and the proof bar | session | done | — | main | design/exchange.md |
 | gate-hardening | the issue gate refuses the bypasses three review passes found | session | done | — | main | `plan/issues/0008-issue-gate.md` |
 | bar | the checks are the bar, and the tree meets it with no accepted faults | session | done | — | main | `plan/PROTOCOL.md` |
