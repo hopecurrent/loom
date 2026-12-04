@@ -57,6 +57,12 @@ export interface JobInput {
   repo: string;
   base: string;
   task: string;
+  /**
+   * The commit the task file is read from. When it is set the task is a path
+   * inside `repo`, and the runner reads the brief from that commit; when it is
+   * absent the task is read where it stands.
+   */
+  inputCommit?: string | null;
   agent: string;
   priority?: number;
   maxAttempts?: number;
@@ -135,6 +141,7 @@ function jobFromRow(row: Row): Job {
     repo: String(row.repo),
     base: String(row.base),
     task: String(row.task),
+    inputCommit: nullableText(row.input_commit),
     agent: String(row.agent),
     priority: num(row.priority),
     attempts: num(row.attempts),
@@ -239,9 +246,9 @@ export class Store implements Jobs {
       const inserted = this.db
         .prepare(
           `INSERT OR IGNORE INTO jobs
-             (id, source, repo, base, task, agent, priority, attempts,
-              max_attempts, fence, state, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 'queued', ?, ?)`,
+             (id, source, repo, base, task, input_commit, agent, priority,
+              attempts, max_attempts, fence, state, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, 'queued', ?, ?)`,
         )
         .run(
           id,
@@ -249,6 +256,7 @@ export class Store implements Jobs {
           required("repo", input.repo),
           required("base", input.base),
           required("task", input.task),
+          input.inputCommit ?? null,
           required("agent", input.agent),
           priority,
           maxAttempts,
@@ -484,8 +492,8 @@ export class Store implements Jobs {
   async jobs(): Promise<Job[]> {
     return this.db
       .prepare(
-        `SELECT id, source, repo, base, task, agent, priority, attempts,
-                max_attempts, fence, state, created_at, updated_at
+        `SELECT id, source, repo, base, task, input_commit, agent, priority,
+                attempts, max_attempts, fence, state, created_at, updated_at
            FROM jobs ORDER BY created_at ASC, id ASC`,
       )
       .all()
@@ -500,8 +508,8 @@ export class Store implements Jobs {
   private jobSync(id: string): Job | undefined {
     const row = this.db
       .prepare(
-        `SELECT id, source, repo, base, task, agent, priority, attempts,
-                max_attempts, fence, state, created_at, updated_at
+        `SELECT id, source, repo, base, task, input_commit, agent, priority,
+                attempts, max_attempts, fence, state, created_at, updated_at
            FROM jobs WHERE id = ?`,
       )
       .get(id);
@@ -511,8 +519,8 @@ export class Store implements Jobs {
   private queuedSync(): Job[] {
     return this.db
       .prepare(
-        `SELECT id, source, repo, base, task, agent, priority, attempts,
-                max_attempts, fence, state, created_at, updated_at
+        `SELECT id, source, repo, base, task, input_commit, agent, priority,
+                attempts, max_attempts, fence, state, created_at, updated_at
            FROM jobs WHERE state = 'queued'`,
       )
       .all()
