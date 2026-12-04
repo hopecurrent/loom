@@ -24,6 +24,7 @@ function config(overrides: Record<string, unknown> = {}) {
     provider: "openrouter",
     auth: { openrouter: { type: "api_key", key: WORKER } },
     ownerKey: OWNER,
+    dayCapUsd: "25.00",
     ...overrides,
   } as Parameters<typeof workerPreflight>[0];
 }
@@ -49,7 +50,10 @@ function check(dir: string, ownerAuth: string, env: NodeJS.ProcessEnv) {
 test("an unset LOOM_MODELS_ALLOWED refuses the worker: exit 2, and the variable is named", () => {
   const { dir } = agentDir();
   try {
-    const env: NodeJS.ProcessEnv = { LOOM_MODEL: "deepseek/deepseek-v4.1-flash-1017" };
+    const env: NodeJS.ProcessEnv = {
+      LOOM_MODEL: "deepseek/deepseek-v4.1-flash-1017",
+      LOOM_DAY_CAP_USD: "25.00",
+    };
     delete env.LOOM_MODELS_ALLOWED;
     // The shell a worker starts from refuses first.
     const shim = spawnSync("bin/loom-worker", [], { cwd: root, env: { ...process.env, ...env }, encoding: "utf8" });
@@ -67,7 +71,7 @@ test("an unset LOOM_MODELS_ALLOWED refuses the worker: exit 2, and the variable 
 test("a model outside LOOM_MODELS_ALLOWED is refused by loom worker check", () => {
   const { dir, ownerAuth } = agentDir();
   try {
-    const env = { LOOM_MODEL: "openai/gpt-5", LOOM_MODELS_ALLOWED: ALLOWED };
+    const env = { LOOM_MODEL: "openai/gpt-5", LOOM_MODELS_ALLOWED: ALLOWED, LOOM_DAY_CAP_USD: "25.00" };
     const result = check(dir, ownerAuth, env);
     assert.equal(result.status, 1, result.stdout);
     assert.match(result.stderr, /not in LOOM_MODELS_ALLOWED/);
@@ -86,6 +90,7 @@ test("a model with no rate in the rates table is refused by loom worker check", 
     const env = {
       LOOM_MODEL: "someprovider/unpriced-model",
       LOOM_MODELS_ALLOWED: `${ALLOWED},someprovider/unpriced-model`,
+      LOOM_DAY_CAP_USD: "25.00",
     };
     const result = check(dir, ownerAuth, env);
     assert.equal(result.status, 1, result.stdout);

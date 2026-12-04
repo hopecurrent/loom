@@ -11,14 +11,20 @@
  *  - its model is one the deployment allows and loom can price. A model
  *    outside `LOOM_MODELS_ALLOWED`, or one with no rate in the rates table,
  *    cannot be capped, so it is refused before the first token.
+ *  - it has a day cap. `LOOM_DAY_CAP_USD` is the most all runs may cost in one
+ *    UTC day, and a worker with no cap spends the month's credits in an
+ *    afternoon, which is what happened on 3 Dec.
  *
- * A pure function of the strings below; the command line reads them from disk
- * and the environment and prints what it finds. No clock, no IO here.
+ * The rules here are pure functions of the strings and the clock handed to
+ * them; the command line reads the environment and the ledger and prints what
+ * it finds.
  */
 
 import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { MICRO_PER_USD } from "./cost.ts";
+import { DEFAULT_DB, Ledger } from "./ledger.ts";
 import { MODEL_KINDS, PRICES, PRICES_SOURCE_DATE, resolveRate } from "./prices.ts";
 
 export interface WorkerConfig {
@@ -32,11 +38,23 @@ export interface WorkerConfig {
   provider: string | undefined;
   /** The owner's own key for that provider, when one is known. */
   ownerKey: string | undefined;
+  /** `LOOM_DAY_CAP_USD`, as written, or undefined when unset. */
+  dayCapUsd?: string | undefined;
 }
 
 /** The problems that would make a worker bill or run as the owner. */
 export function workerPreflight(config: WorkerConfig): string[] {
   const problems: string[] = [];
+
+  // A worker with no day cap is the fault of 3 Dec: it spends until the
+  // credits run out. It is read here, before the first token, like the rest.
+  if (parseDayCap(config.dayCapUsd) === undefined) {
+    problems.push(
+      config.dayCapUsd === undefined || config.dayCapUsd.trim() === ""
+        ? "LOOM_DAY_CAP_USD is required: the most all runs may cost in one UTC day"
+        : `LOOM_DAY_CAP_USD must be dollars with at most 6 decimals, got ${JSON.stringify(config.dayCapUsd)}`,
+    );
+  }
 
   const allowed = parseModelsAllowed(config.modelsAllowed);
   if (allowed.length === 0) {
@@ -102,6 +120,40 @@ export function workerPreflight(config: WorkerConfig): string[] {
   return problems;
 }
 
+/**
+ * A cap in dollars, as integer micro-USD. `undefined` when it is not a cap:
+ * unset, blank, negative, or not a plain decimal. The digits are read as
+ * digits, so a cap of 25.00 is 25000000 micros and never 24999999.99.
+ */
+export function parseDayCap(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const match = /^(\d+)(?:\.(\d{1,6}))?$/.exec(value.trim());
+  if (match === null) return undefined;
+  const whole = Number(match[1]);
+  const fraction = Number((match[2] ?? "").padEnd(6, "0"));
+  const micros = whole * MICRO_PER_USD + fraction;
+  return Number.isSafeInteger(micros) ? micros : undefined;
+}
+
+/**
+ * Whether a day's spend has reached its cap. Inclusive: at the cap the fleet
+ * may already be over it next minute, so a worker at the cap claims nothing.
+ */
+export function dayCapReached(spentMicroUsd: number, capMicroUsd: number): boolean {
+  return spentMicroUsd >= capMicroUsd;
+}
+
+/** The UTC day a moment belongs to, `YYYY-MM-DD`. The clock is an argument. */
+export function utcDay(now: number): string {
+  return new Date(now).toISOString().slice(0, 10);
+}
+
+/** The first moment of the UTC day after `now`, in ms. */
+export function nextUtcDay(now: number): number {
+  const day = Date.parse(`${utcDay(now)}T00:00:00.000Z`);
+  return day + 86_400_000;
+}
+
 /** The ids in `LOOM_MODELS_ALLOWED`, trimmed, with the blank entries dropped. */
 export function parseModelsAllowed(value: string | undefined): string[] {
   if (value === undefined) return [];
@@ -145,11 +197,20 @@ export interface WorkerDeps {
   out: (line: string) => void;
   err: (line: string) => void;
   env: NodeJS.ProcessEnv;
+  /** The ledger the day is summed from. Default: `var/loom.db`, read only here. */
+  ledger?: Ledger;
+  /** The clock. Default: the real one. The rules above take `now` instead. */
+  now?: () => number;
 }
 
-/** `loom worker check`: exit 1 when a worker would bill or run as the owner. */
+/**
+ * `loom worker check`: exit 1 when a worker would bill or run as the owner.
+ * `loom worker day`: print the UTC day's spend, and exit 3 when it has reached
+ * the cap, so a worker asks one question and acts on its answer.
+ */
 export function workerCommand(argv: readonly string[], deps: WorkerDeps): number {
   const [command, ...rest] = argv;
+  if (command === "day") return dayCommand(rest, deps);
   if (command !== "check") {
     deps.err(`loom: unknown worker command "${command ?? ""}"`);
     return 2;
@@ -179,6 +240,7 @@ export function workerCommand(argv: readonly string[], deps: WorkerDeps): number
     auth,
     provider,
     ownerKey: ownerKeyOf(ownerAuth, provider),
+    dayCapUsd: deps.env.LOOM_DAY_CAP_USD,
   });
   if (problems.length > 0) {
     for (const problem of problems) deps.err(`loom worker check: ${problem}`);
@@ -188,4 +250,56 @@ export function workerCommand(argv: readonly string[], deps: WorkerDeps): number
     `worker ok: model ${deps.env.LOOM_MODEL ?? ""}, allowed and priced, ${provider} api_key distinct from the owner's`,
   );
   return 0;
+}
+
+/**
+ * `loom worker day [--db=PATH]`: the current UTC day's spend against the cap.
+ * Exit 0 under the cap, exit 3 at or over it, exit 2 when the cap cannot be
+ * read: a worker with no cap does not run.
+ */
+function dayCommand(argv: readonly string[], deps: WorkerDeps): number {
+  const flags: Record<string, string> = {};
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i] ?? "";
+    if (!arg.startsWith("--")) continue;
+    const eq = arg.indexOf("=");
+    if (eq !== -1) {
+      flags[arg.slice(2, eq)] = arg.slice(eq + 1);
+    } else {
+      const next = argv[i + 1];
+      if (next !== undefined && !next.startsWith("--")) {
+        flags[arg.slice(2)] = next;
+        i += 1;
+      }
+    }
+  }
+  const cap = parseDayCap(deps.env.LOOM_DAY_CAP_USD);
+  if (cap === undefined) {
+    deps.err("loom worker day: LOOM_DAY_CAP_USD is required: the most all runs may cost in one UTC day");
+    return 2;
+  }
+  const now = (deps.now ?? Date.now)();
+  const date = utcDay(now);
+  const ledger = deps.ledger ?? Ledger.open(flags["db"] ?? DEFAULT_DB);
+  let spent: number;
+  try {
+    spent = ledger.dayTotal(date).microUsd;
+  } finally {
+    if (deps.ledger === undefined) ledger.close();
+  }
+  if (dayCapReached(spent, cap)) {
+    deps.out(
+      `day cap reached: ${date} spent ${spent} micro-USD of ${cap} (${microsAsUsd(spent)} of ${microsAsUsd(cap)} USD)`,
+    );
+    return 3;
+  }
+  deps.out(`day ${date} spent ${microsAsUsd(spent)} of ${microsAsUsd(cap)} USD; under the cap`);
+  return 0;
+}
+
+/** Micros as a plain dollar figure, for the line a person reads. */
+function microsAsUsd(micros: number): string {
+  const whole = Math.floor(micros / MICRO_PER_USD);
+  const fraction = String(micros % MICRO_PER_USD).padStart(6, "0").replace(/0+$/, "");
+  return fraction === "" ? `${whole}` : `${whole}.${fraction}`;
 }

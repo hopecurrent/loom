@@ -55,6 +55,15 @@ if [ "$permitted" -eq 0 ]; then
   exit 2
 fi
 
+# A worker stops at the day's cap. The cap is the most all runs may cost in one
+# UTC day; a worker with none spends the month's credits in an afternoon, which
+# is what happened on 3 Dec, so an unset cap refuses the worker.
+day_cap="${LOOM_DAY_CAP_USD:-}"
+if [ -z "$day_cap" ]; then
+  echo "loom-worker: LOOM_DAY_CAP_USD is required: the most all runs may cost in one UTC day" >&2
+  exit 2
+fi
+
 thinking="${LOOM_THINKING:-off}"
 agent_dir="${LOOM_AGENT_DIR:-$root/var/agent}"
 idle_ms="${LOOM_IDLE_MS:-15000}"
@@ -80,13 +89,52 @@ run_one() {
   node "$root/src/worker-main.ts" ${args[@]+"${args[@]}"}
 }
 
+# The day's spend, read from the ledger before each claim. 0 is under the cap,
+# 3 is at or over it, and anything else is a refusal to start. The ledger is the
+# one the runner writes, under the directory this worker was started in.
+day_status() {
+  local status=0
+  day_line="$(node "$root/src/main.ts" worker day "--db=var/loom.db")" || status=$?
+  return "$status"
+}
+
 if [ "$loop" -eq 0 ]; then
+  day_status || {
+    status=$?
+    printf '%s\n' "$day_line"
+    exit "$status"
+  }
+  printf '%s\n' "$day_line"
   status=0
   run_one || status=$?
   exit "$status"
 fi
 
+# At or over the cap nothing is claimed until the next UTC day begins. The
+# wait is in short steps: the date the worker sees is the clock, and no
+# portable `date` computes tomorrow midnight.
+wait_for_next_day() {
+  local today tomorrow
+  today="$(date -u +%Y-%m-%d)"
+  while true; do
+    sleep "$((idle_ms / 1000)).$(printf '%03d' "$((idle_ms % 1000))")"
+    tomorrow="$(date -u +%Y-%m-%d)"
+    if [ "$tomorrow" != "$today" ]; then return 0; fi
+  done
+}
+
 while true; do
+  status=0
+  day_status || status=$?
+  printf '%s\n' "$day_line"
+  if [ "$status" -eq 3 ]; then
+    wait_for_next_day
+    continue
+  fi
+  if [ "$status" -ne 0 ]; then
+    exit "$status"
+  fi
+
   status=0
   out="$(run_one)" || status=$?
   printf '%s\n' "$out"

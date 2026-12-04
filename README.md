@@ -140,6 +140,20 @@ LOOM_MODELS_ALLOWED=deepseek/deepseek-v4.1-flash-1017 ./bin/loom-worker
 `loom worker check` holds the same two rules, so a deployment can refuse a
 worker before it spends a token.
 
+A worker also stops at the day's cap. `LOOM_DAY_CAP_USD` is the most all runs
+may cost in one UTC day, and it is required: a worker started without it refuses
+to start and exits 2. Before each claim the worker sums the ledger's rows for the
+current UTC day; at or over the cap it claims nothing, prints `day cap reached`,
+and exits 3. With `--loop` it waits for the next UTC day and claims again.
+
+```sh
+LOOM_MODELS_ALLOWED=deepseek/deepseek-v4.1-flash-1017 LOOM_DAY_CAP_USD=25.00 ./bin/loom-worker
+```
+
+`loom worker day` prints the day's spend against the cap, and exits 3 at or over
+it: that is the question the worker asks before a run, and a person can ask it
+of the same ledger.
+
 ## Where to start
 
 - `GETTING-STARTED.md`: install it, run the checks, and drive the broker.

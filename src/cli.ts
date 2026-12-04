@@ -19,6 +19,7 @@ export const USAGE = `usage: loom <command>
   events  [--after=N]
   weaver  start --issues=a,b,c [--concurrency=N] [--deadline=4h] | show ID
   worker  check [--agent-dir=PATH] [--provider=NAME] [--owner-auth=PATH]
+  worker  day [--db=PATH]      (the day's spend against LOOM_DAY_CAP_USD)
   cost    add|report|export …   (see: loom cost --help)
   issue   check FILE…          (the sections a task file must state)
   approved --repo=PATH         (the issues the owner approved, read from main)

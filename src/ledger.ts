@@ -370,6 +370,21 @@ export class Ledger {
     }));
   }
 
+  /**
+   * What the ledger holds for one UTC day (`YYYY-MM-DD`), in micro-USD. The day
+   * is `started_at`'s first ten characters, which are UTC by construction, so a
+   * run belongs to the day it started on and to no other.
+   */
+  dayTotal(date: string): { date: string; runs: number; microUsd: number } {
+    const row = this.db
+      .prepare(
+        `SELECT count(*) AS runs, coalesce(sum(usd_est_micro), 0) AS micros
+           FROM runs WHERE substr(started_at, 1, 10) = ?`,
+      )
+      .get(date);
+    return { date, runs: num(row?.runs), microUsd: num(row?.micros) };
+  }
+
   /** Totals by project, kind, session and issue, plus what the invoice said. */
   report(month: string | null = null): Report {
     const where = month === null ? "" : "WHERE substr(started_at, 1, 7) = ?";
