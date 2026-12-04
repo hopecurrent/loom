@@ -42,8 +42,8 @@ A lane opens, starts and closes with a commit that changes its row
 | 0046 | the thread record: one row per approved issue | session | done | — | main | `plan/issues/0046-the-thread-record.md` |
 | 0050 | a worker runs only an allowed model | session | open | — | — | `plan/issues/0050-the-allowed-models.md` |
 | 0051 | a worker claims nothing after the day's cap | session | waiting | 0050 | — | `plan/issues/0051-the-day-cap.md` |
-| 0052 | a stopped run still records what it spent | session | waiting | 0051 | — | `plan/issues/0052-a-stopped-run-records-its-spend.md` |
-| 0053 | a run stops when it passes its cap | session | waiting | 0052 | — | `plan/issues/0053-the-run-cap.md` |
+| 0052 | a stopped run still records what it spent | session | done | — | withdrawn, 0076 | `plan/issues/0052-a-stopped-run-records-its-spend.md` |
+| 0053 | a run stops when it passes its cap | session | waiting | 0076 | — | `plan/issues/0053-the-run-cap.md` |
 | 0054 | the issue check refuses a large issue | session | done | — | main | `plan/issues/0054-the-issue-check-refuses-a-large-issue.md` |
 | 0056 | decide takes a view and returns actions | session | done | — | main | `plan/issues/0056-decide-the-view-and-the-actions.md` |
 | 0057 | decide opens a thread and starts it when its blockers land | session | done | — | main | `plan/issues/0057-decide-intent-and-value.md` |
@@ -67,6 +67,7 @@ A lane opens, starts and closes with a commit that changes its row
 | 0014 | where a session works: a worktree, and a hook that refuses the primary one | session | done | none | main | `plan/issues/0014-where-a-session-works.md` |
 | 0015 | the bar survives the desk: a lane row closes when its branch merges, and a run's work dir stays out of both | session | done | — | main | `plan/issues/0015-the-bar-survives-the-desk.md` |
 | 0075 | a test has a time limit | session | done | — | main | `plan/issues/0075-a-test-has-a-time-limit.md` |
+| 0076 | the agent script reports each reply as it arrives | session | open | — | — | `plan/issues/0076-the-agent-script-reports-each-reply.md` |
 | docs-workflow | The broker and canonizer model, and the proof bar | session | done | — | main | design/exchange.md |
 | gate-hardening | the issue gate refuses the bypasses three review passes found | session | done | — | main | `plan/issues/0008-issue-gate.md` |
 | bar | the checks are the bar, and the tree meets it with no accepted faults | session | done | — | main | `plan/PROTOCOL.md` |

@@ -5,12 +5,12 @@ budget: 1
 touches: [src/runner.ts, deploy/agent.sh, test/stopped-spend.test.ts, GETTING-STARTED.md]
 brief: plan/issues/0052-a-stopped-run-records-its-spend.md
 resolves: [runtime-unattended-run-conditions]
-approved: 2026-12-03
 size: S
 ---
 # A stopped run still records what it spent
 
-Accepted by the owner, 2026-12-03. Written by the principal.
+Amended: 0007-2026-12-04-the-runner-already-reads-a-stopped-run.md—replaced by 0076; this issue does not run
+
 
 On 3 Dec three runs ended by a timeout or a cancel. The ledger recorded $0 for
 each. The agent's own files showed $0.49, $0.07, and $0.02. The deployment's

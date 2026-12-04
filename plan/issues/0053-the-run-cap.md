@@ -1,6 +1,6 @@
 ---
 id: 0053-the-run-cap
-blocked-by: [0052-a-stopped-run-records-its-spend]
+blocked-by: [0076-the-agent-script-reports-each-reply]
 budget: 1
 touches: [src/runner.ts, src/worker.ts, src/fix.ts, test/run-cap.test.ts, README.md]
 brief: plan/issues/0053-the-run-cap.md
@@ -9,6 +9,8 @@ approved: 2026-12-03
 size: S
 ---
 # A run stops when it passes its cap
+
+Amended: 0007-2026-12-04-the-runner-already-reads-a-stopped-run.md—waits on 0076, and no longer on 0052
 
 Accepted by the owner, 2026-12-03. Written by the principal.
 
