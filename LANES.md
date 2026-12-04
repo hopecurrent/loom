@@ -32,7 +32,7 @@ A lane opens, starts and closes with a commit that changes its row
 | 0027 | a priced run: the row carries a price, and measurements.md carries the row's number | session | done | — | main | `plan/issues/0027-a-priced-run.md` |
 | 0028 | a configuration error is not a failure: the fix loop answers work, not typos | session | done | — | main | `plan/issues/0028-a-configuration-error-is-not-a-failure.md` |
 | 0029 | the ledger meets the bill: a month's estimate beside the provider's statement | session | open | — | — | `plan/issues/0029-the-ledger-meets-the-bill.md` |
-| 0033 | the worker claims one job and runs it with the runner module; `loom` has no `run` verb | session | in progress | — | work/0033-the-worker-claims-and-runs | `plan/issues/0033-the-worker-claims-and-runs.md` |
+| 0033 | the worker claims one job and runs it with the runner module; `loom` has no `run` verb | session | done | — | main | `plan/issues/0033-the-worker-claims-and-runs.md` |
 | 0014 | where a session works: a worktree, and a hook that refuses the primary one | session | done | none | main | `plan/issues/0014-where-a-session-works.md` |
 | 0015 | the bar survives the desk: a lane row closes when its branch merges, and a run's work dir stays out of both | session | done | — | main | `plan/issues/0015-the-bar-survives-the-desk.md` |
 | docs-workflow | The broker and canonizer model, and the proof bar | session | done | — | main | design/exchange.md |
