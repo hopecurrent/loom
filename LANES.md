@@ -36,7 +36,7 @@ A lane opens, starts and closes with a commit that changes its row
 | 0034 | cancel a job, and stop the run that holds it | session | done | — | main | `plan/issues/0034-cancel-a-job.md` |
 | 0035 | loom keeps its state outside the source tree | session | waiting | 0042 | — | `plan/issues/0035-state-outside-the-tree.md` |
 | 0036 | the agent runs in a container | session | waiting | 0034, 0035 | — | `plan/issues/0036-the-agent-runs-in-a-container.md` |
-| 0037 | the Amended line passes the prose check | session | open | — | — | `plan/issues/0037-the-amended-line-passes-the-prose-check.md` |
+| 0037 | the Amended line passes the prose check | session | waiting | — | `job/0037` | `plan/issues/0037-the-amended-line-passes-the-prose-check.md` |
 | 0038 | the land tests clean up after git finishes | session | open | — | — | `plan/issues/0038-the-land-test-cleans-up-after-git.md` |
 | 0039 | the approved port, and its first adapter | session | in progress | — | job/0039 | `plan/issues/0039-the-approved-port.md` |
 | 0040 | the weaver tick, one pass that a timer calls | session | waiting | 0039 | — | `plan/issues/0040-the-weaver-tick.md` |
@@ -44,6 +44,7 @@ A lane opens, starts and closes with a commit that changes its row
 | 0042 | spending caps for a run, a day, and the models allowed | session | waiting | 0034 | — | `plan/issues/0042-spending-caps.md` |
 | 0043 | loom lands loom | session | open | — | — | `plan/issues/0043-loom-lands-loom.md` |
 | 0044 | after a land, the worktree goes and a conflict heals | session | waiting | 0041 | — | `plan/issues/0044-after-a-land.md` |
+| 0045 | the lander closes the lane, so no job edits this file | session | waiting | 0039 | — | `plan/issues/0045-the-lander-closes-the-lane.md` |
 | 0014 | where a session works: a worktree, and a hook that refuses the primary one | session | done | none | main | `plan/issues/0014-where-a-session-works.md` |
 | 0015 | the bar survives the desk: a lane row closes when its branch merges, and a run's work dir stays out of both | session | done | — | main | `plan/issues/0015-the-bar-survives-the-desk.md` |
 | docs-workflow | The broker and canonizer model, and the proof bar | session | done | — | main | design/exchange.md |
