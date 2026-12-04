@@ -15,15 +15,17 @@
  *     the `main` commit, the day's spend from the ledger, and the caps and
  *     allowed models from the environment;
  *  4. call `decide` with the view and `now`;
- *  5. print one line per action, and apply `open-thread` and `enqueue`, each in
- *     its own transaction.
+ *  5. print one line per action, and apply `open-thread`, `enqueue`, `cancel`
+ *     and `reap`, each in its own transaction, in the order `decide` returned
+ *     them.
  *
  * The tick decides nothing of its own: every answer is `decide`'s
- * (`src/core/decide.ts`). The only rows it writes are the ones those two
- * actions name — the thread a first pass opens, and the job and the thread's
- * move that a later pass queues together — so every other kind of action
- * prints and changes nothing. The clock is an argument, as it is everywhere in
- * the core.
+ * (`src/core/decide.ts`). The only rows it writes are the ones those four
+ * actions name — the thread a first pass opens, the job and the thread's move
+ * that a later pass queues together, the job a `cancel` takes away, and the
+ * leases a `reap` takes back — so `park`, `notify`, `land` and
+ * `remove-worktree` print and change nothing. The clock is an argument, as it
+ * is everywhere in the core.
  */
 
 import { spawnSync } from "node:child_process";
@@ -470,7 +472,12 @@ async function openThreads(path: string): Promise<ThreadDb> {
   return Open.open(path);
 }
 
-/** The three stores one view is read from; a pass writes the threads and the jobs. */
+/**
+ * The three stores one view is read from; a pass writes the threads and the
+ * jobs. The thread record and the job store stand on different files, so a
+ * write to both is two transactions: one per store, the thread's move in the
+ * first and the job in the second.
+ */
 interface Stores {
   threads: ThreadDb;
   jobs: Store;
@@ -496,14 +503,14 @@ export interface ApplyContext {
 }
 
 /**
- * Apply one action `decide` returned, in its own transaction. `open-thread` and
- * `enqueue` are the two kinds the tick applies; every other kind prints and
- * nothing else, which this answers by doing nothing.
+ * Apply one action `decide` returned, in its own transaction. `open-thread`,
+ * `enqueue`, `cancel` and `reap` are the kinds the tick applies; every other
+ * kind prints and nothing else, which this answers by doing nothing.
  *
  * A write the store refuses — a thread that appeared between the view and the
- * write, an attempt the thread's budget or a live job refuses — is not an
- * error: the action was stale by the time it ran, and the next pass sees
- * whatever the store holds.
+ * write, an attempt the thread's budget or a live job refuses, a job or a lease
+ * that ended between the view and the write — is not an error: the action was
+ * stale by the time it ran, and the next pass sees whatever the store holds.
  */
 export async function applyAction(action: Action, context: ApplyContext): Promise<void> {
   switch (action.kind) {
@@ -521,8 +528,78 @@ export async function applyAction(action: Action, context: ApplyContext): Promis
     case "enqueue":
       await enqueueAttempt(action, context);
       return;
+    case "cancel":
+      await cancelAttempt(action, context);
+      return;
+    case "reap":
+      await reapLease(action, context);
+      return;
     default:
       return;
+  }
+}
+
+/**
+ * The thread's move for an attempt that ends outside the run's own result: a
+ * `cancel` that took the job away and a `reap` that took its lease back.
+ *
+ * A `running` thread whose last attempt names that job no longer has that
+ * attempt live — the run can no longer write its result, because the fence
+ * moved — so the thread goes back to `ready` with the action's reason, and the
+ * next pass starts the next attempt. Any other thread is left to the
+ * transition's own refusal; a thread that ended its attempt itself keeps the
+ * state its result gave it.
+ */
+function endAttempt(
+  context: ApplyContext,
+  target: string,
+  issue: string,
+  job: string,
+  reason: string,
+): void {
+  const thread = context.threads.get(target, issue);
+  if (thread === undefined || thread.state !== "running") return;
+  if (thread.attempts.at(-1) !== job) return;
+  context.threads.fail(target, issue, context.now, reason);
+}
+
+/**
+ * A `cancel`: the job is taken away first, and only a job that was live moves
+ * its thread.
+ *
+ * The order is the fence's: the store's `cancel` advances the fence and removes
+ * the lease, which is what makes the holder's next write and its result
+ * refused. The thread moves after it, and only when the job moved: a job the
+ * run had already finished leaves the thread where the result put it, and a job
+ * that never existed is nothing to record.
+ */
+async function cancelAttempt(
+  action: Extract<Action, { kind: "cancel" }>,
+  context: ApplyContext,
+): Promise<void> {
+  const cancelled = await context.jobs.cancel(action.job, action.reason, context.now);
+  if (cancelled.kind !== "cancelled") return;
+  endAttempt(context, action.target, action.issue, action.job, action.reason);
+}
+
+/**
+ * A `reap`: the store takes back every expired lease in one transaction, which
+ * advances the fence of each job it takes, so the holder's next hold and result
+ * are refused. The action names one of them, and the thread that names the job
+ * is the one this moves.
+ *
+ * The lease the tick read is the one `decide` reaped, so the store's query
+ * reaches the same job; a store that no longer holds it — a hold kept it alive,
+ * or the job ended — reaps nothing here, and the thread settles by its own
+ * result or by the next pass.
+ */
+async function reapLease(
+  action: Extract<Action, { kind: "reap" }>,
+  context: ApplyContext,
+): Promise<void> {
+  await context.jobs.reap(context.now);
+  for (const thread of context.threads.all()) {
+    endAttempt(context, thread.target, thread.issue, action.job, action.reason);
   }
 }
 
