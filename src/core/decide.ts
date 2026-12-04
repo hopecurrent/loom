@@ -22,8 +22,13 @@
  *
  * Liveness and the runner are answered too: a lease past its deadline is
  * reaped, and an attempt that failed for `configuration` or `over-budget`
- * parks its thread, because neither is something another attempt settles. The
- * remaining signals are 0060 and 0061, one branch each.
+ * parks its thread, because neither is something another attempt settles.
+ *
+ * The gate, canon and evidence are answered too: a candidate the gate refused
+ * on the candidate's own account — red checks, a policy diff, a conflict — is
+ * retried as the thread's next attempt, with the refusal in the reason; and a
+ * green run that names no candidate parks its thread, because there is nothing
+ * for the gate to test. The remaining signal is 0061.
  */
 
 import { expired } from "./expiry.ts";
@@ -177,6 +182,28 @@ function runnerStops(thread: Thread, view: View): string[] {
   return RUNNER_STOPS.includes(reason) ? [reason] : [];
 }
 
+/**
+ * The gate's refusals that are the candidate's own account, and so the next
+ * attempt's: red checks and a policy diff. The lander writes each as the whole
+ * reason (`src/land.ts`), and a conflict as the files it stopped on.
+ */
+const GATE_REFUSALS: readonly string[] = ["checks-failed", "policy"];
+
+/** The files a conflict refusal names, after the lander's `conflicts in:` line. */
+const CONFLICT_FILES = /conflicts in: (.+)$/;
+
+/**
+ * The gate's refusal of a thread's candidate, as the line its next attempt
+ * carries; `undefined` for any other reason, including the land's refusals no
+ * attempt settles (a lock, a moved base, a missing branch).
+ */
+function gateRefusal(reason: string): string | undefined {
+  if (GATE_REFUSALS.includes(reason)) return reason;
+  const named = CONFLICT_FILES.exec(reason)?.[1]?.trim();
+  if (named === undefined || named === "") return undefined;
+  return `a conflict in ${named}`;
+}
+
 /** The thread for one issue on one target, or `undefined` when there is none. */
 function threadFor(view: View, target: string, issue: string): Thread | undefined {
   return view.threads.find((thread) => thread.target === target && thread.issue === issue);
@@ -305,10 +332,10 @@ function threadActions(view: View, issue: ApprovedView): Action[] {
   if (!blockersLanded(view, issue.target, issue.blockedBy)) return [];
 
   // A thread that is not `ready` and has no live attempt — a run already out,
-  // or a candidate the gate has not tried — gives nothing here. Its own signal
-  // is 0059's or 0060's, and no start may pass it.
+  // or a candidate the gate has not tried — is the gate's and evidence's
+  // signal (0060), read below; no start may pass it here.
   const live = liveJob(thread, view);
-  if (thread.state !== "ready" && live === undefined) return [];
+  if (thread.state !== "ready" && live === undefined) return candidateActions(view, thread);
 
   if (thread.inputCommit !== issue.commit) {
     // The issue file moved. The live attempt runs from the old commit, so its
@@ -350,6 +377,55 @@ function threadActions(view: View, issue: ApprovedView): Action[] {
       `${thread.issue} is ready on ${thread.target} and no attempt is live`,
     ),
   ];
+}
+
+/**
+ * What a thread whose last attempt ended `succeeded` gives when no land
+ * answers it: the next attempt when the gate refused the candidate on its own
+ * account, and a park when the run named nothing for the gate to test.
+ *
+ * The two are told apart by the thread. A refused land leaves the thread a
+ * `candidate` with the refusal for a reason; a run that went green and named
+ * no candidate leaves the thread `running`, since only a result moves it.
+ */
+function candidateActions(view: View, thread: Thread): Action[] {
+  const jobs = new Map(view.jobs.map((job) => [job.id, job]));
+  const last = thread.attempts.at(-1);
+  if (last === undefined) return [];
+  const job = jobs.get(last);
+  // The attempt is still live, or it did not go green: no candidate was due.
+  if (job === undefined || job.state !== "succeeded") return [];
+
+  const refused = gateRefusal(thread.reason ?? "");
+  if (refused !== undefined) {
+    if (!mayStart(view, thread)) return [];
+    const attempt = thread.attempts.length + 1;
+    // The attempt's id is the next number, so a job already written under it
+    // would be the same attempt: there is nothing new to start.
+    if (view.jobs.some((found) => found.id === `${thread.issue}-${attempt}`)) return [];
+    return [
+      enqueue(
+        thread,
+        attempt,
+        `${thread.issue} was refused by the gate for ${refused}; run its next attempt`,
+      ),
+    ];
+  }
+
+  // The run went green and the thread names no branch and head, so nothing was
+  // offered to the gate. Another attempt is not the answer: the run cannot say
+  // what it produced, so a person has to look.
+  if (thread.candidate === null) {
+    return [
+      {
+        kind: "park",
+        target: thread.target,
+        issue: thread.issue,
+        reason: `${thread.issue} succeeded with no candidate; there is nothing for the gate to test`,
+      },
+    ];
+  }
+  return [];
 }
 
 /**

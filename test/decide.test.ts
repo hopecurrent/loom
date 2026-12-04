@@ -37,6 +37,13 @@ import type {
  * spend reached its cap, and an `enqueue` never names a model outside the
  * allowed list.
  *
+ * 0059 adds liveness and the runner: a lease past its deadline is reaped, and
+ * a run that failed for `configuration` or `over-budget` parks its thread.
+ *
+ * 0060 adds the gate, canon and evidence: a land the gate refused for
+ * `checks-failed`, `policy` or a conflict gives the next attempt, and an
+ * attempt that ended `succeeded` naming no candidate parks its thread.
+ *
  * The model is a plain map of the stores a view is read from, plus `apply`,
  * which writes one action into the map and returns the view the stores now
  * produce. A property generates a map, applies what `decide` returns, and
@@ -791,6 +798,103 @@ test("an attempt that failed for configuration or over-budget gives park, and no
 test("an attempt that failed for any other reason is retried, not parked", () => {
   const actions = decide(viewOf(failedRun("the run was stopped")), START_AT);
   assert.deepEqual(actions.map((action) => action.kind), ["enqueue"]);
+});
+
+/* ------------------------------------------------------------------ *
+ * Gate: a land the gate refused for the candidate's own account is retried.
+ * ------------------------------------------------------------------ */
+
+/**
+ * A thread whose live attempt ended `succeeded` and whose candidate the gate
+ * refused, in the state the loaders leave it in: a `candidate` that names the
+ * head the gate tried and carries the gate's refusal as its reason.
+ */
+function refusedLand(reason: string): Model {
+  return refusedCandidate(HEAD, reason);
+}
+
+/** The same, with the candidate's own head given, so a refusal about one head is told apart. */
+function refusedCandidate(head: string, reason: string): Model {
+  const model = emptyModel();
+  model.approved.set("i1", approved("i1"));
+  const opened = must(open({
+    target: TARGET,
+    issue: "i1",
+    inputCommit: COMMIT,
+    model: MODEL,
+    budgetMicroUsd: 5_000_000,
+    budgetAttempts: 2,
+    state: "ready",
+    createdAt: START_AT,
+  }));
+  const running = must(start(opened, START_AT, "i1-1"));
+  const candidate = must(succeed(running, START_AT + 1, { branch: "job/i1", head }));
+  model.threads.set(key(TARGET, "i1"), { ...candidate, reason });
+  model.jobs.set("i1-1", { ...job("i1-1", TARGET, START_AT), state: "succeeded" });
+  return model;
+}
+
+test("a land refused for checks-failed or policy enqueues the next attempt, carrying the refusal", () => {
+  for (const reason of ["checks-failed", "policy"]) {
+    assert.deepEqual(decide(viewOf(refusedLand(reason)), START_AT), [
+      {
+        kind: "enqueue",
+        target: TARGET,
+        issue: "i1",
+        job: "i1-2",
+        model: MODEL,
+        reason: `i1 was refused by the gate for ${reason}; run its next attempt`,
+      },
+    ], `${reason} did not enqueue the next attempt`);
+  }
+});
+
+test("a land refused for a conflict enqueues the next attempt, naming the files", () => {
+  const reason =
+    "merging main into job/i1 conflicts in: AGENTS.md, LANES.md";
+  assert.deepEqual(decide(viewOf(refusedLand(reason)), START_AT), [
+    {
+      kind: "enqueue",
+      target: TARGET,
+      issue: "i1",
+      job: "i1-2",
+      model: MODEL,
+      // The files are the refusal's own, named as the lander named them.
+      reason: `i1 was refused by the gate for a conflict in AGENTS.md, LANES.md; run its next attempt`,
+    },
+  ]);
+});
+
+/* ------------------------------------------------------------------ *
+ * Evidence: a green run that names no candidate parks its thread.
+ * ------------------------------------------------------------------ */
+
+test("an attempt that ended succeeded and names no candidate gives park", () => {
+  const model = emptyModel();
+  model.approved.set("i1", approved("i1"));
+  const opened = must(open({
+    target: TARGET,
+    issue: "i1",
+    inputCommit: COMMIT,
+    model: MODEL,
+    budgetMicroUsd: 5_000_000,
+    budgetAttempts: 2,
+    state: "ready",
+    createdAt: START_AT,
+  }));
+  const running = must(start(opened, START_AT, "i1-1"));
+  // The job went green, and no result moved the thread: it still runs, and
+  // names no branch and head for a land to try.
+  model.threads.set(key(TARGET, "i1"), running);
+  model.jobs.set("i1-1", { ...job("i1-1", TARGET, START_AT), state: "succeeded" });
+  assert.deepEqual(decide(viewOf(model), START_AT), [
+    {
+      kind: "park",
+      target: TARGET,
+      issue: "i1",
+      reason: "i1 succeeded with no candidate; there is nothing for the gate to test",
+    },
+  ]);
 });
 
 /* ------------------------------------------------------------------ *
