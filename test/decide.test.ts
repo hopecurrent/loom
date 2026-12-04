@@ -78,6 +78,8 @@ export interface Model {
   jobIssue: Map<string, string>;
   leases: Map<string, Lease>;
   worktrees: Map<string, string>;
+  /** The lander's record, in the order it tried each land. */
+  lands: Array<{ base: string; branch: string; head: string; landed: boolean }>;
   main: string;
   spentTodayMicroUsd: number;
   dayCapMicroUsd: number;
@@ -92,6 +94,7 @@ function emptyModel(): Model {
     jobIssue: new Map(),
     leases: new Map(),
     worktrees: new Map(),
+    lands: [],
     main: HEAD,
     spentTodayMicroUsd: 0,
     dayCapMicroUsd: 50_000_000,
@@ -125,6 +128,7 @@ export function viewOf(model: Model): View {
     worktrees: [...model.worktrees.entries()]
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([path, job]) => ({ job, path })),
+    lands: model.lands.map((land) => ({ ...land })),
   };
 }
 
@@ -141,6 +145,7 @@ export function apply(model: Model, action: Action, now: number): Model {
     jobIssue: new Map(model.jobIssue),
     leases: new Map(model.leases),
     worktrees: new Map(model.worktrees),
+    lands: model.lands.map((land) => ({ ...land })),
   };
   switch (action.kind) {
     case "open-thread": {
@@ -200,14 +205,21 @@ export function apply(model: Model, action: Action, now: number): Model {
       return next;
     }
     case "land": {
+      // A target spends a land from the day's sum, whatever it costs, so a
+      // view at its cap applies no land: the candidate waits for tomorrow.
+      if (model.spentTodayMicroUsd >= model.dayCapMicroUsd) return model;
+      // Only a `candidate` is offered to the gate, as the lander's own rule.
       const thread = model.threads.get(key(action.target, action.issue));
       if (thread === undefined || thread.target !== action.target) return model;
-      const landed = succeed(thread, now, { branch: action.branch, head: action.head });
-      if (!landed.ok) return model;
-      const done = land(landed.thread, now, action.head);
+      if (thread.state !== "candidate") return model;
+      const done = land(thread, now, action.head);
       if (!done.ok) return model;
-      next.threads.set(key(thread.target, thread.issue), done.thread);
+      next.threads.set(key(thread.target, thread.issue), { ...done.thread, candidate: done.thread.candidate });
       next.main = action.head;
+      // The lander records the try against the `main` it was offered on, as
+      // `src/land.ts` does. The model writes it landed; a refusal leaves the
+      // candidate where it was and is written by the test that makes one.
+      next.lands.push({ base: model.main, branch: action.branch, head: action.head, landed: true });
       return next;
     }
     case "park": {
@@ -329,7 +341,8 @@ function approved(
 function putThread(model: Model, thread: Thread, jobState: Job["state"] = "queued"): void {
   model.threads.set(key(thread.target, thread.issue), thread);
   for (const id of thread.attempts) {
-    model.jobs.set(id, { ...job(id, TARGET, START_AT), state: jobState });
+    // A candidate's run went green; anything else follows the caller.
+    model.jobs.set(id, { ...job(id, TARGET, START_AT), state: thread.state === "candidate" ? "succeeded" : jobState });
     model.jobIssue.set(id, thread.issue);
   }
 }
@@ -383,13 +396,27 @@ function modelArbitrary(): fc.Arbitrary<Model> {
         { maxLength: 3, selector: (thread) => thread.id },
       ),
       jobState: fc.constantFrom<Job["state"]>("queued", "leased", "running", "succeeded", "failed", "cancelled", "lost"),
+      // The lander's record is what says a land was tried, so the generator
+      // writes tries against the two `main` commits a view may have.
+      lands: fc.array(
+        fc.record({
+          base: fc.constantFrom(HEAD, LANDED_AT),
+          branch: fc.constantFrom(...IDS.map((id) => `job/${id}`)),
+          head: fc.constantFrom(HEAD, LANDED_AT),
+          landed: fc.boolean(),
+        }),
+        { maxLength: 3 },
+      ),
+      // A worktree a run left behind, on a job the model's threads name.
+      worktrees: fc.array(fc.constantFrom(...IDS), { maxLength: 3 }),
       main: fc.constantFrom(HEAD, LANDED_AT),
       spentTodayMicroUsd: fc.nat({ max: 100_000_000 }),
       dayCapMicroUsd: fc.nat({ max: 100_000_000 }),
       models: fc.subarray([MODEL, "another-model"]),
     })
-    .map(({ issues, threads, jobState, main, spentTodayMicroUsd, dayCapMicroUsd, models }) => {
+    .map(({ issues, threads, jobState, lands, worktrees, main, spentTodayMicroUsd, dayCapMicroUsd, models }) => {
       const model: Model = { ...emptyModel(), main, spentTodayMicroUsd, dayCapMicroUsd, models };
+      model.lands.push(...lands);
       for (const issue of issues) {
         model.approved.set(issue.id, approved(issue.id, { commit: issue.commit, blockedBy: issue.blockedBy }));
       }
@@ -406,6 +433,15 @@ function modelArbitrary(): fc.Arbitrary<Model> {
           }),
           jobState,
         );
+      }
+      // A worktree is named by the job of a thread's attempt, and only a
+      // thread that ran has one; `putThread` wrote those jobs above.
+      for (const id of worktrees) {
+        for (const thread of model.threads.values()) {
+          if (thread.issue !== id || thread.attempts.length === 0) continue;
+          const job = thread.attempts.at(-1);
+          if (job !== undefined) model.worktrees.set(`var/worktrees/${job}`, job);
+        }
       }
       return model;
     });
@@ -962,15 +998,245 @@ test("every enqueue names an allowed model", () => {
 });
 
 /* ------------------------------------------------------------------ *
+ * Canon: the oldest candidate the gate has not tried on this `main` lands.
+ * ------------------------------------------------------------------ */
+
+/** A candidate on `branch`, offered at `head`, as the loaders leave it. */
+function offered(head: string, branch: string): Thread {
+  return must(succeed(
+    must(start(
+      must(open({
+        target: TARGET,
+        issue: branch,
+        inputCommit: COMMIT,
+        model: MODEL,
+        budgetMicroUsd: 5_000_000,
+        budgetAttempts: 2,
+        state: "ready",
+        createdAt: START_AT,
+      })),
+      START_AT,
+      `job-${branch}`,
+    )),
+    START_AT + 1,
+    { branch: `job/${branch}`, head },
+  ));
+}
+
+/** A model holding one approved issue per candidate, and the candidates. */
+function candidates(...offers: Array<{ issue: string; head: string }>): Model {
+  const model = emptyModel();
+  // The candidates stand on a `main` none of their heads is, so each is a land
+  // the gate has not tried yet.
+  model.main = LANDED_AT;
+  for (const offer of offers) {
+    model.approved.set(offer.issue, approved(offer.issue));
+    // A refused land leaves the thread a candidate with nothing live; one the
+    // gate has not tried yet has its run behind it.
+    putThread(model, offered(offer.head, offer.issue), "succeeded");
+  }
+  return model;
+}
+
+const OTHER = "e".repeat(40);
+
+test("a candidate the gate has not tried on this main gives land", () => {
+  const model = candidates({ issue: "i1", head: HEAD });
+  assert.deepEqual(decide(viewOf(model), START_AT), [
+    {
+      kind: "land",
+      target: TARGET,
+      issue: "i1",
+      branch: "job/i1",
+      head: HEAD,
+      reason: `i1 offers job/i1 at ${HEAD} on ${LANDED_AT}`,
+    },
+  ]);
+});
+
+test("one call gives at most one land, for the oldest candidate", () => {
+  // The threads are given in id order, and i2 became a candidate first.
+  const model = candidates({ issue: "i1", head: HEAD }, { issue: "i2", head: OTHER });
+  const first = model.threads.get(key(TARGET, "i2"));
+  if (first === undefined) throw new Error("i2 is not a thread");
+  model.threads.set(key(TARGET, "i2"), { ...first, updatedAt: START_AT });
+  const second = model.threads.get(key(TARGET, "i1"));
+  if (second === undefined) throw new Error("i1 is not a thread");
+  model.threads.set(key(TARGET, "i1"), { ...second, updatedAt: START_AT + 5 });
+
+  const lands = decide(viewOf(model), START_AT).filter((action) => action.kind === "land");
+  assert.deepEqual(
+    lands.map((action) => (action.kind === "land" ? action.issue : action.kind)),
+    ["i2"],
+  );
+
+  // The oldest lands, and on the `main` it left, the next call offers the
+  // other one: one call is one land, however many candidates wait.
+  const [firstLand] = lands;
+  if (firstLand === undefined) throw new Error("no land was offered");
+  const once = apply(model, firstLand, START_AT);
+  assert.equal(once.main, OTHER);
+  assert.equal(once.threads.get(key(TARGET, "i2"))?.state, "landed");
+  assert.equal(once.threads.get(key(TARGET, "i1"))?.state, "candidate");
+  const after = decide(viewOf(once), START_AT).filter((action) => action.kind === "land");
+  assert.deepEqual(after.map((action) => action.kind === "land" && action.issue), ["i1"]);
+});
+
+test("a candidate whose head is already on main is not offered again", () => {
+  const model = candidates({ issue: "i1", head: HEAD });
+  model.main = HEAD;
+  assert.deepEqual(decide(viewOf(model), START_AT).filter((action) => action.kind === "land"), []);
+});
+
+test("a candidate the gate refused on this main is not offered again", () => {
+  const model = candidates({ issue: "i1", head: HEAD });
+  model.lands.push({ base: model.main, branch: "job/i1", head: HEAD, landed: false });
+  assert.deepEqual(decide(viewOf(model), START_AT).filter((action) => action.kind === "land"), []);
+});
+
+test("a candidate the gate refused on a moved main is offered again", () => {
+  const model = candidates({ issue: "i1", head: HEAD });
+  model.lands.push({ base: HEAD, branch: "job/i1", head: HEAD, landed: false });
+  const lands = decide(viewOf(model), START_AT).filter((action) => action.kind === "land");
+  assert.deepEqual(
+    lands.map((action) => action.kind === "land" && action.head),
+    [HEAD],
+  );
+});
+
+/* ------------------------------------------------------------------ *
+ * Done: a landed thread that still has a worktree gives remove-worktree.
+ * ------------------------------------------------------------------ */
+
+test("a landed thread that still has a worktree gives remove-worktree", () => {
+  const model = modelWith("landed");
+  model.jobs.set("job-i1", { ...job("job-i1", TARGET, START_AT), state: "succeeded" });
+  model.worktrees.set("var/worktrees/job-i1", "job-i1");
+  assert.deepEqual(decide(viewOf(model), START_AT), [
+    {
+      kind: "remove-worktree",
+      target: TARGET,
+      issue: "i1",
+      job: "job-i1",
+      path: "var/worktrees/job-i1",
+      reason: `i1 landed at ${LANDED_AT} and its worktree is still there`,
+    },
+  ]);
+});
+
+test("a landed thread with no worktree gives nothing, and a worktree goes once", () => {
+  const model = modelWith("landed");
+  model.jobs.set("job-i1", { ...job("job-i1", TARGET, START_AT), state: "succeeded" });
+  assert.deepEqual(decide(viewOf(model), START_AT), []);
+
+  // A thread that has not landed keeps its worktree: a person may need it.
+  const running = modelWith("running");
+  running.jobs.set("job-i1", { ...job("job-i1", TARGET, START_AT), state: "running" });
+  running.worktrees.set("var/worktrees/job-i1", "job-i1");
+  assert.deepEqual(
+    decide(viewOf(running), START_AT).filter((action) => action.kind === "remove-worktree"),
+    [],
+  );
+
+  // Applied, the worktree is gone and the next call asks for nothing.
+  model.worktrees.set("var/worktrees/job-i1", "job-i1");
+  const settled = settle(model, START_AT);
+  assert.deepEqual([...settled.worktrees.keys()], []);
+  assert.deepEqual(
+    decide(viewOf(settled), START_AT).filter((action) => action.kind === "remove-worktree"),
+    [],
+  );
+});
+
+/* ------------------------------------------------------------------ *
+ * The owner: an issue that lost its approval is cancelled and parked.
+ * ------------------------------------------------------------------ */
+
+test("a thread whose issue lost its approval gives cancel and park, with that reason", () => {
+  const model = modelWith("running");
+  model.jobs.set("job-i1", { ...job("job-i1", TARGET, START_AT), state: "running" });
+  model.approved.delete("i1");
+  const reason = "i1 is no longer approved";
+  assert.deepEqual(decide(viewOf(model), START_AT), [
+    { kind: "cancel", target: TARGET, issue: "i1", job: "job-i1", reason },
+    { kind: "park", target: TARGET, issue: "i1", reason },
+  ]);
+});
+
+test("a thread with no live attempt whose issue lost its approval gives park alone", () => {
+  for (const state of ["ready", "candidate"] as const) {
+    const model = modelWith(state);
+    model.approved.delete("i1");
+    assert.deepEqual(
+      decide(viewOf(model), START_AT).map((action) => action.kind),
+      ["park"],
+      `${state} was not parked`,
+    );
+  }
+
+  // A landed thread is the record of a commit on `main`; nothing takes it back.
+  const landed = modelWith("landed");
+  landed.approved.delete("i1");
+  assert.deepEqual(decide(viewOf(landed), START_AT), []);
+});
+
+test("an issue that lost its approval is not started, and its thread opens no work", () => {
+  const model = modelWith("ready");
+  model.approved.delete("i1");
+  const kinds = decide(viewOf(model), START_AT).map((action) => action.kind);
+  assert.ok(!kinds.includes("enqueue"), "an unapproved issue was enqueued");
+  assert.ok(!kinds.includes("open-thread"), "an unapproved issue opened a thread");
+});
+
+/* ------------------------------------------------------------------ *
+ * Invariant: an issue lands at most once.
+ * ------------------------------------------------------------------ */
+
+test("an issue lands at most once", () => {
+  fc.assert(
+    fc.property(modelArbitrary(), (model) => {
+      // The tries are counted from an empty record, so a history the
+      // generator wrote is not part of what the loop did.
+      const once = settle({ ...model, lands: [] }, START_AT);
+      const landed = once.lands.filter((land) => land.landed).map((land) => land.branch);
+      assert.deepEqual(
+        landed.filter((branch, at) => landed.indexOf(branch) !== at),
+        [],
+        `landed twice: ${landed.join(", ")}`,
+      );
+
+      // A thread that landed stays landed, and a landed thread is offered by
+      // no further call: the candidate it names is on `main`, and the try is
+      // in the record.
+      const offered = decide(viewOf(once), START_AT).filter(
+        (action) => action.kind === "land" && once.threads.get(key(action.target, action.issue))?.state === "landed",
+      );
+      assert.deepEqual(offered, []);
+    }),
+    { numRuns: RUNS, seed: SEED },
+  );
+});
+
+/* ------------------------------------------------------------------ *
  * A decision is a fixed point: applying what it returns leaves nothing for the
  * same cause.
  * ------------------------------------------------------------------ */
 
+/**
+ * The actions a view gives, with one exception the day's cap makes: a land
+ * spends what the cap counts, so a view at its cap applies no land and offers
+ * it again. That is the cap holding the land back until tomorrow, not an
+ * action left for the same cause, and the cap is not this issue's signal.
+ */
 test("the actions a view gives leave no action behind", () => {
   fc.assert(
     fc.property(modelArbitrary(), (model) => {
       const settled = settle(model, START_AT);
-      assert.deepEqual(decide(viewOf(settled), START_AT), []);
+      const capped = settled.spentTodayMicroUsd >= settled.dayCapMicroUsd;
+      const left = decide(viewOf(settled), START_AT).filter(
+        (action) => !(capped && action.kind === "land"),
+      );
+      assert.deepEqual(left, []);
     }),
     { numRuns: RUNS, seed: SEED },
   );

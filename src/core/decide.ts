@@ -28,7 +28,12 @@
  * on the candidate's own account — red checks, a policy diff, a conflict — is
  * retried as the thread's next attempt, with the refusal in the reason; and a
  * green run that names no candidate parks its thread, because there is nothing
- * for the gate to test. The remaining signal is 0061.
+ * for the gate to test.
+ *
+ * The last three signals are here: a candidate the gate has not tried at this
+ * `main` gives one `land`, for the oldest candidate there is; a landed thread
+ * that still has a worktree gives `remove-worktree`; and an issue that lost its
+ * approval gives `cancel` for its live attempt and `park` for its thread.
  */
 
 import { expired } from "./expiry.ts";
@@ -91,6 +96,23 @@ export interface View {
   models: readonly string[];
   /** The worktrees on disk. Empty when none were read. */
   worktrees?: readonly WorktreeView[];
+  /**
+   * The lander's record for this target: every land it has tried, and how each
+   * ended. Empty when none was read, which is the same as nothing tried.
+   */
+  lands?: readonly LandView[];
+}
+
+/** One land the lander tried, as its record returns it. */
+export interface LandView {
+  /** The commit of `main` the candidate was offered on. */
+  base: string;
+  /** The branch that was offered. */
+  branch: string;
+  /** The head that was offered. */
+  head: string;
+  /** Whether the land happened. A refused land is tried again; one that landed is not. */
+  landed: boolean;
 }
 
 /** The kinds of action `decide` may return. */
@@ -189,8 +211,18 @@ function runnerStops(thread: Thread, view: View): string[] {
  */
 const GATE_REFUSALS: readonly string[] = ["checks-failed", "policy"];
 
-/** The files a conflict refusal names, after the lander's `conflicts in:` line. */
+/** The files a conflict refusal names, after the lander's line. */
 const CONFLICT_FILES = /conflicts in: (.+)$/;
+
+/**
+ * The files a conflict refusal stopped on. The lander writes the sentence and
+ * the files, so the files are the line minus the sentence and the full stop
+ * a caller may add after them.
+ */
+function conflictFiles(reason: string): string {
+  const named = CONFLICT_FILES.exec(reason)?.[1] ?? "";
+  return named.trim().replace(/[.;]+$/, "").trim();
+}
 
 /**
  * The gate's refusal of a thread's candidate, as the line its next attempt
@@ -199,7 +231,7 @@ const CONFLICT_FILES = /conflicts in: (.+)$/;
  */
 function gateRefusal(reason: string): string | undefined {
   if (GATE_REFUSALS.includes(reason)) return reason;
-  const named = CONFLICT_FILES.exec(reason)?.[1]?.trim();
+  const named = conflictFiles(reason);
   if (named === undefined || named === "") return undefined;
   return `a conflict in ${named}`;
 }
@@ -246,7 +278,10 @@ function mayStart(view: View, thread: Thread): boolean {
 }
 
 /**
- * Every blocker has landed on the target, and is still approved.
+ * Every blocker has landed on the target, and is still approved. An issue
+ * that lost its approval is not a blocker that landed, whichever state its
+ * thread holds: the thread is cancelled, so its state is the record of work
+ * the owner has taken back.
  *
  * The approval is read with the blockers, so a blocker that lost its approval
  * does not open the thread behind it: no `enqueue` without an approved issue
@@ -257,7 +292,8 @@ function blockersLanded(view: View, target: string, blockedBy: readonly string[]
   return blockedBy.every((id) => {
     if (!approved.has(id)) return false;
     const thread = threadFor(view, target, id);
-    return thread !== undefined && thread.state === "landed";
+    if (thread === undefined || thread.state !== "landed") return false;
+    return !withdrawn(view, thread);
   });
 }
 
@@ -290,14 +326,123 @@ function enqueue(thread: Thread, attempt: number, reason: string): Action {
   };
 }
 
+/** The lander's last try of one branch and head on one `main`. */
+function lastLand(view: View, branch: string, head: string, main: string): LandView | undefined {
+  const lands = view.lands ?? [];
+  for (let at = lands.length - 1; at >= 0; at -= 1) {
+    const land = lands[at];
+    if (land !== undefined && land.branch === branch && land.head === head && land.base === main) {
+      return land;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * A thread the owner's approval no longer covers. The approved issues are the
+ * whole of what may be worked, so a thread whose issue is not among them is
+ * one a person took back. The approval is read from `main` (`src/approved.ts`),
+ * so the owner's word is the one thing that takes a thread out of the loop.
+ */
+function withdrawn(view: View, thread: Thread): boolean {
+  return !view.approved.some(
+    (issue) => issue.target === thread.target && issue.id === thread.issue,
+  );
+}
+
+/**
+ * An issue that lost its approval: its live attempt is cancelled, and the
+ * thread is parked with that reason. A thread that landed stays landed — the
+ * commit is on `main` and nothing here takes it back — and a parked thread is
+ * already out of the loop.
+ */
+function withdrawnActions(view: View, thread: Thread): Action[] {
+  if (thread.state === "landed" || thread.state === "parked") return [];
+  const reason = `${thread.issue} is no longer approved`;
+  const live = liveJob(thread, view);
+  return [
+    ...(live === undefined
+      ? []
+      : [{
+          kind: "cancel" as const,
+          target: thread.target,
+          issue: thread.issue,
+          job: live.id,
+          reason,
+        }]),
+    { kind: "park" as const, target: thread.target, issue: thread.issue, reason },
+  ];
+}
+
+/**
+ * A `landed` thread whose worktree is still on disk: the worktree goes. The
+ * log and the ledger row stay; only the directory does.
+ */
+function worktreeActions(view: View, thread: Thread): Action[] {
+  return (view.worktrees ?? [])
+    .filter((worktree) => thread.attempts.includes(worktree.job))
+    .map((worktree) => ({
+      kind: "remove-worktree" as const,
+      target: thread.target,
+      issue: thread.issue,
+      job: worktree.job,
+      path: worktree.path,
+      reason: `${thread.issue} landed at ${thread.landedCommit ?? "an unknown commit"} and its worktree is still there`,
+    }));
+}
+
+/**
+ * The candidate the gate offers next: the oldest candidate whose head it has
+ * not tried on this `main`.
+ *
+ * A candidate whose head the gate refused on this `main` has had its try, and
+ * the refusal reads as the retry its thread's next attempt (`candidateActions`).
+ * A candidate whose head is the `main` it stands on is already on it. A land
+ * that happened is never tried again, which is the one rule that keeps an
+ * issue from landing twice.
+ *
+ * One call lands at most one candidate: the first, by the time the thread
+ * first became a candidate. Landing is serial per target, so the next tick,
+ * with the new `main`, is where the next one is offered.
+ */
+function lands(view: View): Action[] {
+  const offered = [...view.threads]
+    .filter((thread) => {
+      if (thread.state !== "candidate" || thread.candidate === null) return false;
+      if (withdrawn(view, thread)) return false;
+      const { branch, head } = thread.candidate;
+      if (head === view.main) return false;
+      if (view.lands?.some((land) => land.landed && land.branch === branch && land.head === head)) {
+        return false;
+      }
+      return lastLand(view, branch, head, view.main) === undefined;
+    })
+    .sort((a, b) => a.updatedAt - b.updatedAt || (a.issue < b.issue ? -1 : a.issue > b.issue ? 1 : 0));
+  const oldest = offered[0];
+  if (oldest === undefined || oldest.candidate === null) return [];
+  const { branch, head } = oldest.candidate;
+  return [
+    {
+      kind: "land",
+      target: oldest.target,
+      issue: oldest.issue,
+      branch,
+      head,
+      reason: `${oldest.issue} offers ${branch} at ${head} on ${view.main}`,
+    },
+  ];
+}
+
 /**
  * What the one thread for this issue gives, when the thread exists.
  *
  * A `landed` thread is done and a `parked` one waits on a person's word, so
- * neither gives an action. A thread that reached its budget is parked,
- * whichever state it is in: a live attempt is not cancelled here, because its
- * result is what says what it cost. A `waiting` thread has not been made ready
- * yet: `makeReady` is what starts the first attempt, not `decide`.
+ * neither gives an action here; `decide` reads a landed thread again for the
+ * worktree it left. A thread that reached its budget is parked, whichever
+ * state it is in: a live attempt
+ * is not cancelled here, because its result is what says what it cost. A
+ * `waiting` thread has not been made ready yet: `makeReady` is what starts the
+ * first attempt, not `decide`.
  */
 function threadActions(view: View, issue: ApprovedView): Action[] {
   const thread = threadFor(view, issue.target, issue.id);
@@ -332,8 +477,8 @@ function threadActions(view: View, issue: ApprovedView): Action[] {
   if (!blockersLanded(view, issue.target, issue.blockedBy)) return [];
 
   // A thread that is not `ready` and has no live attempt — a run already out,
-  // or a candidate the gate has not tried — is the gate's and evidence's
-  // signal (0060), read below; no start may pass it here.
+  // a candidate the gate has not tried, or one it refused — is read below; no
+  // start may pass it here.
   const live = liveJob(thread, view);
   if (thread.state !== "ready" && live === undefined) return candidateActions(view, thread);
 
@@ -380,42 +525,25 @@ function threadActions(view: View, issue: ApprovedView): Action[] {
 }
 
 /**
- * What a thread whose last attempt ended `succeeded` gives when no land
- * answers it: the next attempt when the gate refused the candidate on its own
- * account, and a park when the run named nothing for the gate to test.
+ * What a candidate gives when the land does not answer it: the next attempt
+ * when the gate refused the candidate on its own account, and a park when the
+ * run named nothing for the gate to test.
  *
- * The two are told apart by the thread. A refused land leaves the thread a
- * `candidate` with the refusal for a reason; a run that went green and named
- * no candidate leaves the thread `running`, since only a result moves it.
+ * The two are told apart by the thread. A refused run leaves the thread
+ * `running` with the runner's line for a reason; a refused land leaves it a
+ * `candidate` with the refusal for a reason; and a run that went green and
+ * named no candidate leaves it `running` with no candidate, since only a
+ * result moves it.
  */
 function candidateActions(view: View, thread: Thread): Action[] {
-  const jobs = new Map(view.jobs.map((job) => [job.id, job]));
-  const last = thread.attempts.at(-1);
-  if (last === undefined) return [];
-  const job = jobs.get(last);
-  // The attempt is still live, or it did not go green: no candidate was due.
-  if (job === undefined || job.state !== "succeeded") return [];
-
-  const refused = gateRefusal(thread.reason ?? "");
-  if (refused !== undefined) {
-    if (!mayStart(view, thread)) return [];
-    const attempt = thread.attempts.length + 1;
-    // The attempt's id is the next number, so a job already written under it
-    // would be the same attempt: there is nothing new to start.
-    if (view.jobs.some((found) => found.id === `${thread.issue}-${attempt}`)) return [];
-    return [
-      enqueue(
-        thread,
-        attempt,
-        `${thread.issue} was refused by the gate for ${refused}; run its next attempt`,
-      ),
-    ];
-  }
-
   // The run went green and the thread names no branch and head, so nothing was
   // offered to the gate. Another attempt is not the answer: the run cannot say
   // what it produced, so a person has to look.
-  if (thread.candidate === null) {
+  if (thread.state === "running" && thread.candidate === null) {
+    const last = thread.attempts.at(-1);
+    const job = view.jobs.find((found) => found.id === last);
+    // The attempt is still out, or it did not go green: no candidate was due.
+    if (job === undefined || job.state !== "succeeded") return [];
     return [
       {
         kind: "park",
@@ -425,7 +553,22 @@ function candidateActions(view: View, thread: Thread): Action[] {
       },
     ];
   }
-  return [];
+  if (thread.state !== "candidate") return [];
+
+  const refused = gateRefusal(thread.reason ?? "");
+  if (refused === undefined) return [];
+  if (!mayStart(view, thread)) return [];
+  const attempt = thread.attempts.length + 1;
+  // The attempt's id is the next number, so a job already written under it
+  // would be the same attempt: there is nothing new to start.
+  if (view.jobs.some((found) => found.id === `${thread.issue}-${attempt}`)) return [];
+  return [
+    enqueue(
+      thread,
+      attempt,
+      `${thread.issue} was refused by the gate for ${refused}; run its next attempt`,
+    ),
+  ];
 }
 
 /**
@@ -438,10 +581,24 @@ function candidateActions(view: View, thread: Thread): Action[] {
  *
  * The lease reaps come first: a lease past its deadline is custody the fleet
  * has already lost, whatever the threads say about their attempts.
+ *
+ * Then the approved issues, one thread each. Then the threads whose issue is
+ * no longer approved: a person took the work back, so its live attempt is
+ * cancelled and its thread is parked, whatever its blockers said. A landed
+ * thread's worktree goes last, and the one land is given separately, because
+ * it answers every candidate at once: the oldest is offered, and the next tick
+ * offers the next one on the `main` the land left behind.
  */
 export function decide(view: View, now: number): Action[] {
   return [
     ...reaps(view, now),
     ...view.approved.flatMap((issue) => threadActions(view, issue)),
+    ...view.threads
+      .filter((thread) => withdrawn(view, thread))
+      .flatMap((thread) => withdrawnActions(view, thread)),
+    ...view.threads
+      .filter((thread) => thread.state === "landed")
+      .flatMap((thread) => worktreeActions(view, thread)),
+    ...lands(view),
   ];
 }
