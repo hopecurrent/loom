@@ -11,6 +11,7 @@ size: S
 # A green result names its branch and head
 
 Amended: 0008-2026-12-04-smaller-and-side-by-side.md—the new column joins the store's list of added columns, and the store-upgrade test covers it
+Amended: 0009-2026-12-04-a-candidate-is-one-rule.md—one rule, `JOB-candidate`; the two verbs' lines are out
 
 Accepted by the owner, 2026-12-03. Written by the principal.
 
@@ -28,12 +29,11 @@ The broker's job record and the runner.
   The runner passes both.
 - The store refuses a `succeeded` result with no candidate, inside its
   transaction.
-- `loom leases` and `loom events` show the branch and the head.
-- `specs/01-jobs.md` states the rule with an id.
+- `specs/01-jobs.md` states the rule as `JOB-candidate`, beside `JOB-model`.
 
 ## Definition of done
 
-`./checks` exits 0. `test/candidate.test.ts` holds one case per bullet, and each fails on the base.
+`./checks` exits 0. `test/candidate.test.ts` is the test for `JOB-candidate`. It holds one case for each of the first two bullets, and each fails on the base.
 
 ## Verification
 
@@ -45,6 +45,7 @@ node --test test/candidate.test.ts
 
 ## Non-goals
 
+- What `loom leases` and `loom events` print.
 - Changing the lander. 0067 passes it the recorded head.
 - Editing `LANES.md`.
 
