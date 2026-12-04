@@ -44,6 +44,7 @@ A lane opens, starts and closes with a commit that changes its row
 | 0042 | spending caps for a run, a day, and the models allowed | session | waiting | 0034 | — | `plan/issues/0042-spending-caps.md` |
 | 0043 | loom lands loom | session | open | — | — | `plan/issues/0043-loom-lands-loom.md` |
 | 0044 | after a land, the worktree goes and a conflict heals | session | waiting | 0041 | — | `plan/issues/0044-after-a-land.md` |
+| 0045 | the lander closes the lane, so no job edits this file | session | waiting | 0039 | — | `plan/issues/0045-the-lander-closes-the-lane.md` |
 | 0014 | where a session works: a worktree, and a hook that refuses the primary one | session | done | none | main | `plan/issues/0014-where-a-session-works.md` |
 | 0015 | the bar survives the desk: a lane row closes when its branch merges, and a run's work dir stays out of both | session | done | — | main | `plan/issues/0015-the-bar-survives-the-desk.md` |
 | docs-workflow | The broker and canonizer model, and the proof bar | session | done | — | main | design/exchange.md |
