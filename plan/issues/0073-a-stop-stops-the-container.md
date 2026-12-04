@@ -5,30 +5,55 @@ budget: 1
 touches: [deploy/agent-container.sh, test/container-agent.test.ts]
 brief: plan/issues/0073-a-stop-stops-the-container.md
 resolves: [runtime-stop-stops-everything]
-approved: 2026-12-03
+approved: 2026-12-04
 size: S
 ---
-# A stop stops the container
+# Stop the container when the agent script receives a stop signal
 
-Accepted by the owner, 2026-12-03. Written by the principal.
+Accepted by the owner, 2026-12-04. Written by the principal.
 
-The deployment's agent script runs pi on the desk under `sandbox-exec`, and its agent directory links to the owner's own `~/.pi/agent`. The spec's rule `runtime-agent-runs-in-container` asks for a container that holds only what the run needs.
+Amended: 0011-2026-12-04-the-stop-handler-has-a-place.md—the handler goes in the interpreter part; a stopped script exits 143; the issue describes the test
 
-Amendment `0005-2026-12-03-no-large-issues.md` split a larger issue into this one and its neighbours.
+The deployment's agent script runs pi on the desk under `sandbox-exec`. The spec's rule `runtime-agent-runs-in-container` asks for a container that holds only what the run needs. A cancel, a timeout or a cap must stop that container too.
+
+The script's last line is `exec node`, so no shell remains to catch a signal. The interpreter part already owns the `docker run` child, and `deploy/agent.sh` handles the two signals in the same place.
 
 ## Seam
 
-The runner's stop and the agent script.
+The agent command. `src/runner.ts` does not change.
 
 ## What to build
 
-- On `SIGTERM` or `SIGINT` the script runs `docker stop loom-<job id>` and
-  exits. The runner sends `SIGTERM` before `SIGKILL` (0034), so a cancel, a
-  timeout, or a cap stops the container.
+In the interpreter part of `deploy/agent-container.sh`, and nowhere else:
+
+- A handler for `SIGTERM` and for `SIGINT` starts `docker stop <name>`, once,
+  with the name the run gave its container.
+- The script then waits for the `docker run` child to close, as it does now,
+  and exits 143.
+- The shell part before `exec node` stays as it stands.
+
+In `test/container-agent.test.ts`:
+
+- The stand-in `docker` appends each call's arguments to a second file,
+  `calls`, one call per line. The `argv` file stays as it stands.
+- With `FAKE_DOCKER_WAITS=1`, a `run` call waits until a file named `stopped`
+  exists in the log directory. A `stop` call creates that file.
+- One new case starts the script without waiting for it, polls `calls` until
+  it holds a `run` line, sends `SIGTERM`, and waits for the script to close.
+- `withRig` stays as it stands. The new case makes its own directory, or uses
+  a second helper beside `withRig` that awaits its body.
+
+## Invariants
+
+- A stop names the container the run started: `stop loom-<job id>`. The new case holds this.
+- A stopped script exits 143. The new case holds this.
+- The seven existing cases pass unchanged. `./checks` holds this.
 
 ## Definition of done
 
-`./checks` exits 0. `test/container-agent.test.ts` gains a case that sends `SIGTERM` to the script and asserts that the fake `docker` received `stop loom-<job id>`. It fails on the base.
+`./checks` exits 0. The new case asserts that `calls` holds `stop loom-<job id>` and that the script's exit status is 143. It fails on the base: there the script has no handler, and `calls` holds no `stop` line.
+
+The new case polls with a limit of ten seconds, and uses no fixed sleep.
 
 ## Verification
 
@@ -40,7 +65,10 @@ node --test test/container-agent.test.ts
 
 ## Non-goals
 
-- Sweeping a container that a `SIGKILL` or a power loss left.
+- A `trap` in the shell part, or a second shell around the interpreter.
+- Any change to `src/`.
+- Removing a container that a `SIGKILL` or a power loss left.
+- A real container. The stand-in `docker` is the only one this issue starts.
 - Editing `LANES.md`.
 
 ## Surface delta
