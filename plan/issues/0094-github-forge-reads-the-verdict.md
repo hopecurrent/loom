@@ -1,6 +1,6 @@
 ---
 id: 0094-github-forge-reads-the-verdict
-blocked-by: [0093-github-forge-opens-a-pull-request]
+blocked-by: []
 budget: 1
 touches: [src/forge-github.ts, src/forge.ts, src/tick.ts, specs/04-gate.md, test/forge-github-land.test.ts]
 brief: plan/issues/0094-github-forge-reads-the-verdict.md
@@ -9,6 +9,8 @@ approved: 2026-12-04
 size: S
 ---
 # Make the GitHub forge adapter take a pull request to a verdict or answer not yet
+
+Issue 0093 was this issue's blocker. It landed on 2026-12-04, before the released copy had a store, so the released copy has no record of it. The blocker list is empty for that reason.
 
 Accepted by the owner, 2026-12-04. Written by the principal.
 
