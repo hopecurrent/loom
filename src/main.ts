@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 import { VERSION } from "./version.ts";
 import { amendmentCommand } from "./amendment.ts";
+import { approveCommand } from "./approve.ts";
 import { approvedCommand } from "./approved.ts";
 import { brokerCommand, USAGE } from "./cli.ts";
 import { costCommand } from "./cost.ts";
@@ -42,6 +43,18 @@ if (argv[0] === "amendment") {
 if (argv[0] === "approved") {
   process.exit(
     approvedCommand(argv.slice(1), {
+      out: (line) => console.log(line),
+      err: (line) => console.error(line),
+    }),
+  );
+}
+
+// `approve` reads one issue's approval from a commit and opens its thread: it
+// is the other way in from the tick's scan (`src/approve.ts`).
+if (argv[0] === "approve") {
+  process.exit(
+    await approveCommand(argv.slice(1), {
+      now: () => Date.now(),
       out: (line) => console.log(line),
       err: (line) => console.error(line),
     }),

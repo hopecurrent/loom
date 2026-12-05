@@ -46,6 +46,16 @@ request must be unable to create the work twice.
 
 **`JOB-source`.** Every job MUST record its source.
 
+**`JOB-approve`.** An issue MUST become a thread when `loom approve --repo=NAME
+--issue=PATH [--base=main]` names it. The verb MUST read the file at the commit
+`base` names, and never from the working tree, so an uncommitted `approved:`
+line approves nothing. It MUST open one thread for that target and issue, in
+`waiting`, whose input commit is the commit it read the file at. It MUST refuse,
+writing no row and naming the cause, when the file is absent at that commit,
+when the file holds no `approved:` date at that commit, when the store already
+holds a thread for that target and issue, or when a `blocked-by` id of the
+issue has no thread in the store.
+
 ### 2.2 Content
 
 **`JOB-where`.** A job MUST name its `repo` and its `base`.
