@@ -4,10 +4,14 @@
  *
  * The local adapter pushes the branch and lands it itself. This one pushes the
  * branch and opens a pull request, so the site's own review and checks run on
- * the candidate. Two of the three forge questions are answered here: `submit`
- * pushes and opens at most one pull request, and `remove` deletes the branch.
- * `land` is the third, and the site's landing path is still to come; until then
- * it refuses by name rather than reporting a landing that did not happen.
+ * the candidate. `submit` pushes and opens at most one pull request, `remove`
+ * deletes the branch, and `land` reads the pull request's verdict: it refuses a
+ * policy diff without asking the site, arms auto-merge, and then answers with
+ * whichever of "merged", "refused" and "not yet" the pull request is in.
+ *
+ * "Not yet" is the answer the local adapter never gives. GitHub's check takes
+ * minutes and a tick is one pass, so a pull request still being checked is
+ * `pending`, not a refusal: the caller writes nothing and asks again next tick.
  *
  * The commands run by name, from the environment the caller hands over, so a
  * test puts a stand-in `gh` and `git` first on `PATH` and reads what they were
@@ -16,6 +20,7 @@
 
 import { spawnSync } from "node:child_process";
 import type { Candidate, Forge, LandOutcome } from "./forge.ts";
+import { approvalsChanged, policyTouched } from "./land.ts";
 
 export interface GitHubForgeOptions {
   env?: NodeJS.ProcessEnv;
@@ -159,7 +164,131 @@ export class GitHubForge implements Forge {
     throw new Error(`the branch ${branch} was not removed: ${why(deleted)}`);
   }
 
+  /**
+   * Take the pull request to a verdict, or answer that it has none yet.
+   *
+   * The policy diff is refused here, before the site is asked to merge: a
+   * candidate that changes the checks, the workflows, or an `approved:` line
+   * never has auto-merge armed. The two checks are the lander's own
+   * (`src/land.ts`), read against the remote's base and the branch the caller
+   * names, so the answer does not depend on a local checkout being current.
+   */
   async land(candidate: Candidate): Promise<LandOutcome> {
-    throw new Error(`the GitHub forge does not land ${candidate.branch} yet: land is 0094`);
+    const env = this.env();
+    const remote = candidate.remote ?? "origin";
+    const base = candidate.base ?? "main";
+    const branch = candidate.branch;
+
+    const fetched = run("git", ["-C", candidate.repo, "fetch", "--quiet", remote], env);
+    if (fetched.error !== undefined || fetched.status !== 0) {
+      throw new Error(`the ${remote} of ${candidate.repo} was not fetched: ${why(fetched)}`);
+    }
+    const baseCommit = `refs/remotes/${remote}/${base}`;
+    const head = `refs/remotes/${remote}/${branch}`;
+
+    const policy = policyDiff(candidate.repo, baseCommit, head);
+    if (policy !== undefined) return policy;
+
+    const armed = run("gh", ["pr", "merge", branch, "--auto", "--rebase"], {
+      ...env,
+      GH_PROMPT_DISABLED: "1",
+    });
+    if (armed.error !== undefined) {
+      throw new Error(`the pull request for ${branch} was not armed: ${why(armed)}`);
+    }
+    if (armed.status !== 0 && !/already|enabled|armed/i.test(armed.stderr)) {
+      throw new Error(`the pull request for ${branch} was not armed: ${why(armed)}`);
+    }
+
+    const viewed = run(
+      "gh",
+      ["pr", "view", branch, "--json", "state,mergedAt,url,statusCheckRollup"],
+      { ...env, GH_PROMPT_DISABLED: "1" },
+    );
+    if (viewed.error !== undefined || viewed.status !== 0) {
+      throw new Error(`the pull request for ${branch} was not read: ${why(viewed)}`);
+    }
+    return verdict(viewed.stdout, `the pull request for ${branch}`);
   }
+}
+
+/**
+ * The policy refusal, when the candidate's diff makes one. The two checks are
+ * the lander's: `POLICY_PATHS` and `approvalsChanged` in `src/land.ts`.
+ */
+function policyDiff(repo: string, base: string, head: string): LandOutcome | undefined {
+  let touched: string[];
+  let approvals: string[];
+  try {
+    touched = policyTouched(repo, base, head);
+    approvals = approvalsChanged(repo, base, head);
+  } catch (error) {
+    const said = error instanceof Error ? error.message : String(error);
+    throw new Error(`the diff of ${head.split("/").pop() ?? head} against ${base} was not read: ${said}`);
+  }
+  if (touched.length > 0) {
+    return {
+      landed: false,
+      reason: "policy",
+      detail: `the diff touches policy, which a candidate may not change: ${touched.join(", ")}`,
+    };
+  }
+  if (approvals.length > 0) {
+    return {
+      landed: false,
+      reason: "policy",
+      detail:
+        `the diff changes an approved: line, which a candidate may not do; ` +
+        `only a commit made outside the gate approves: ${approvals.join(", ")}`,
+    };
+  }
+  return undefined;
+}
+
+/** One check on a pull request, as `statusCheckRollup` reports it. */
+interface RollupEntry {
+  name?: string;
+  conclusion?: string | null;
+  state?: string | null;
+  status?: string | null;
+}
+
+/** A conclusion or state that is a failure, as the site spells them. */
+function failed(entry: RollupEntry): boolean {
+  const said = (entry.conclusion ?? entry.state ?? "").toUpperCase();
+  return said === "FAILURE" || said === "TIMED_OUT" || said === "CANCELLED" || said === "ERROR";
+}
+
+/** The shape `gh pr view --json state,mergedAt,url,statusCheckRollup` prints. */
+interface Viewed {
+  state?: string;
+  mergedAt?: string | null;
+  url?: string;
+  statusCheckRollup?: RollupEntry[] | null;
+}
+
+/**
+ * The answer `gh pr view --json state,mergedAt,url,statusCheckRollup` gives.
+ * Merged is landed, a failed check or a closed pull request is refused with the
+ * URL, and anything else — open and being checked — is not yet.
+ */
+function verdict(body: string, label: string): LandOutcome {
+  let said: Viewed;
+  try {
+    said = JSON.parse(body.trim() === "" ? "{}" : body) as Viewed;
+  } catch {
+    throw new Error(`the pull request's state was not JSON: ${body.trim().split("\n")[0] ?? ""}`);
+  }
+  const at = said.url ?? label;
+  const state = (said.state ?? "").toUpperCase();
+  if (state === "MERGED" || (said.mergedAt ?? null) !== null) return { landed: true };
+  const red = (said.statusCheckRollup ?? []).filter(failed);
+  if (red.length > 0) {
+    const names = red.map((entry) => entry.name ?? "a check").join(", ");
+    return { landed: false, reason: "checks-failed", detail: `a check failed at ${at}: ${names}` };
+  }
+  if (state === "CLOSED") {
+    return { landed: false, reason: "checks-failed", detail: `${at} was closed without a merge` };
+  }
+  return { landed: false, pending: true, detail: `${at} is waiting` };
 }

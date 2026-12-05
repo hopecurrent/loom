@@ -39,6 +39,19 @@ export interface LandOutcome {
   /** Why not, when `landed` is false. */
   reason?: string;
   /**
+   * The gate has not answered yet. A hosted forge takes minutes over its
+   * checks, where a tick is one pass, so its answer to `land` may be "ask
+   * again": nothing was refused and nothing landed. The local adapter never
+   * sets it. The caller writes no land record and moves no thread on one, so
+   * the next pass offers the same candidate again.
+   */
+  pending?: boolean;
+  /**
+   * One line about the answer, when the forge has one to give: the failing
+   * check, or the pull request a pending answer is waiting on.
+   */
+  detail?: string;
+  /**
    * What the local lander returned, when it has one. A `checks-failed` or
    * `policy` refusal with a result carries the failing command and its output
    * into the fix task; without one the task has only the reason.

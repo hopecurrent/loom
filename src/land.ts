@@ -397,8 +397,12 @@ export function approvalsChanged(cwd: string, base: string, head: string): strin
   return files;
 }
 
-/** Files the candidate changed since it left `main`, filtered to policy. */
-function policyTouched(cwd: string, base: string, head: string): string[] {
+/**
+ * Files the candidate changed since it left `base`, filtered to policy. The
+ * forge on GitHub asks the same question of the pull request's diff, and reads
+ * the answer from here rather than opening a second copy of it.
+ */
+export function policyTouched(cwd: string, base: string, head: string): string[] {
   const files = gitOk(cwd, ["diff", "--name-only", `${base}...${head}`])
     .split("\n")
     .filter((f) => f !== "");

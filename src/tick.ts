@@ -575,6 +575,7 @@ export async function tick(argv: readonly string[], deps: TickDeps = {}): Promis
             // may have landed a thread, and `decide` offers no land to a thread
             // it saw still running, but it saw every worktree that was there.
             worktrees: () => worktreesOnDisk(worktreesDir),
+            out,
             err,
           });
         }
@@ -643,6 +644,8 @@ export interface ApplyContext {
   worktrees?: () => readonly { job: string; path: string }[];
   /** Where a failed `notify`, or a refused `remove-worktree`, is written. */
   err?: (line: string) => void;
+  /** Where a line about an answer that is neither a landing nor a refusal goes. */
+  out?: (line: string) => void;
 }
 
 /**
@@ -704,6 +707,11 @@ export async function applyAction(action: Action, context: ApplyContext): Promis
  * refusal leaves the thread a `candidate`, so the next pass asks the gate
  * again rather than repeating the work.
  *
+ * A forge that answers `pending` has not judged the candidate yet — a hosted
+ * site is still running its checks. That answer uses no attempt and writes no
+ * land record, so the thread stays the `candidate` it is and the next pass
+ * offers the same one; a line says which pull request it is waiting on.
+ *
  * A context that names no forge applies no land: the action printed, and the
  * thread keeps the state it had.
  */
@@ -737,6 +745,10 @@ async function landCandidate(
     const landedCommit =
       outcome.result?.landed === true ? outcome.result.landedCommit : thread.candidate.head;
     context.threads.land(action.target, action.issue, context.now, landedCommit);
+    return;
+  }
+  if (outcome.pending === true) {
+    context.out?.(oneLine(`${candidate.branch} is waiting on ${outcome.detail ?? "the gate"}`));
     return;
   }
   // A refusal the candidate can settle is `decide`'s to answer: it reads the

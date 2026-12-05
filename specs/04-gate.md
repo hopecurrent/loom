@@ -84,6 +84,21 @@ MUST NOT open a second one.
 > pull requests first and opens one only when the answer is none; a create the
 > site refuses because one already exists is not a failure.
 
+**`GATE-github-verdict`.** On a hosted forge, the gate MUST take a pull request
+to a verdict or answer that it has none yet. A pull request that has merged is
+a landing; one whose check failed, or that was closed without a merge, is a
+refusal with reason `checks-failed` and the pull request's URL; one still being
+checked is *pending*. A pending answer MUST NOT write a land record, use an
+attempt, or move the thread, so the next pass offers the same candidate again.
+A candidate whose diff touches `checks`, `.loom/`, `.github/workflows/`, or an
+`approved:` line MUST be refused with reason `policy` before auto-merge is
+armed.
+
+> **Informative.** The site's checks take minutes and a pass is one tick, so the
+> gate cannot always answer in the pass that asks. The two answers it does give
+> are the lander's own policy checks, applied to the diff the site will merge,
+> so a candidate cannot arm auto-merge on a diff that would grade itself.
+
 ### 2.3 The record
 
 **`GATE-evidence`.** A landing MUST record the candidate, the base it was tested
