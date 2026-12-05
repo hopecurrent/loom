@@ -1,6 +1,6 @@
 ---
 id: 0106-open-a-thread-store-read-only
-blocked-by: [0105-write-a-whole-thread-to-the-store]
+blocked-by: []
 budget: 1
 touches: [src/thread.ts, specs/01-jobs.md, test/thread-read-only.test.ts]
 brief: plan/issues/0106-open-a-thread-store-read-only.md
