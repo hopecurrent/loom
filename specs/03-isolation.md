@@ -78,6 +78,14 @@ cancel the remote run.
 **`ISO-log`.** Every worker MUST write a log the fleet can name from the job id,
 and MUST NOT depend on a terminal being attached.
 
+**`ISO-agent-script`.** The script that starts the agent MUST name no path
+outside its arguments and its settings, and MUST NOT print a credential.
+
+**`ISO-github-job`.** On a GitHub runner the agent's step MUST hold no token
+for the repository, and the workflow MUST push only `job/<job>`. A repository
+whose workflow does this MUST have `main` protected before the workflow is
+installed, so that the one token it does hold cannot write `main` (`ISO-nomain`).
+
 ## 3. Informative
 
 The one honest cost here is disk: ten worktrees of a large Rust repository plus

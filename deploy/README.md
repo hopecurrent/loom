@@ -163,6 +163,101 @@ A digest names one image, not one tag: the deployment runs the image by
 digest, so a rebuild under the same tag does not slip into a run. Record the
 digest beside the commit that built the Dockerfile, and change both together.
 
+## The agent script
+
+The runner starts one command per job, named in `AGENT_CMD`, and hands it three
+arguments: the worktree, the task file, and the log file. `deploy/agent-pi.sh`
+is that command for the pi agent:
+
+```sh
+AGENT_CMD=/srv/loom/deploy/agent-pi.sh
+```
+
+It names no path of its own. Everything it reads comes from an argument or a setting.
+The machine that runs it provides the isolation (`specs/03-isolation.md`,
+`ISO-agent-script`).
+
+| setting | meaning | when absent |
+|---|---|---|
+| `LOOM_MODEL` | the model for the run | exit 2, naming the setting |
+| `LOOM_THINKING` | the thinking level | `off` |
+| `LOOM_AGENT_DIR` | the directory that holds `auth.json` and `settings.json` | exit 2, naming the setting |
+| `LOOM_AGENT_RULES` | the rules file given to the agent | exit 2, naming the setting |
+| `LOOM_PI_BIN` | the pi program | `pi` |
+| `LOOM_USAGE_FILE` | where the usage lines go | `/dev/null`; the runner sets it |
+
+`deploy/agent-settings.json` is the `settings.json` a worker's agent directory
+holds. It names a provider, a default model and a theme, and it holds no
+secret: `auth.json`, beside it, holds the credential and is never printed.
+
+```sh
+install -D -m 0600 /dev/null /srv/agent/auth.json   # the provider's key, by hand
+install -D -m 0644 deploy/agent-settings.json /srv/agent/settings.json
+```
+
+The script builds the prompt from four sentences and the task's text, changes
+to the worktree and sets `core.hooksPath` to `.githooks`, then runs pi in print
+mode with its JSON output. The script appends each assistant reply's text to the log,
+and its usage to the usage file, before it reads the next line. A run that
+stops part way keeps what it has spent. The agent's error output goes to the log. A
+`SIGTERM` or `SIGINT` reaches the script, the script passes it to the agent,
+and the script exits when the agent has.
+
+## One job on a GitHub runner
+
+`deploy/github/loom-job.yml` is a complete workflow that runs one job on
+GitHub's machine instead of this box. It starts only by hand, with
+`workflow_dispatch` and five inputs: `job`, `base`, `task`, `model` and
+`thinking`. A run is named `loom <job>`, runs on `ubuntu-latest` for at most
+30 minutes, and holds `contents: write` and nothing else.
+
+The steps, in order: check this repository out at `base` with
+`persist-credentials: false`; check `hopecurrent/spec` out into `spec`; set up
+Node 24, `npm ci`, and install the pi agent at the version
+`deploy/worker.Dockerfile` pins; write the agent's `auth.json` and
+`settings.json` into `$RUNNER_TEMP/agent`; set the author to
+`flax <flax@bots.noreply.github.com>`, create `job/<job>` at `base`, and run
+`deploy/agent-pi.sh . <task> $RUNNER_TEMP/agent.log` with `LOOM_MODEL`,
+`LOOM_THINKING`, `LOOM_AGENT_DIR`, `LOOM_AGENT_RULES` and `LOOM_USAGE_FILE` set;
+push `job/<job>`; and upload `usage.jsonl` and `agent.log` as one artifact named
+`loom-<job>`. The workflow's result is the agent's step's result; the artifact
+is uploaded whether the run succeeded or not.
+
+The agent's step holds no token for this repository: the checkout keeps no
+credential, and only the push step uses the workflow's token, which names
+`job/<job>` and nothing else (`specs/03-isolation.md`, `ISO-github-job`).
+
+### The secret
+
+The run needs one secret, `LOOM_AGENT_AUTH`: the provider's credential, the
+content of the `auth.json` that `deploy/agent-pi.sh` reads. Set it on the
+repository, before the first run:
+
+```sh
+gh secret set LOOM_AGENT_AUTH < auth.json
+```
+
+The step that writes it passes it through an environment variable and writes
+it with `printf` at mode 600, so it never stands on a command line and never
+reaches the log. `LOOM_AGENT_AUTH` is an agent credential, not a repository
+credential: nothing in this workflow can write `main` with it.
+
+### The copy
+
+The file lives under `deploy/` because loom's gate refuses a branch that changes
+`.github/workflows/`: a candidate that can add a workflow can write `main`. A
+person copies it in, on a commit made outside the gate:
+
+```sh
+mkdir -p .github/workflows
+cp deploy/github/loom-job.yml .github/workflows/loom-job.yml
+```
+
+**Before that copy, `main` must be a protected branch.** The workflow's one
+token can write any branch that has no protection, and `ISO-nomain` is what the
+protection supplies. Protect `main`, require a pull request and the `checks`
+workflow, then copy the file.
+
 ## Workers
 
 ```sh
