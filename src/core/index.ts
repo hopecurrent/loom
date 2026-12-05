@@ -12,3 +12,4 @@ export * from "./select.ts";
 export * from "./gate.ts";
 export * from "./thread.ts";
 export * from "./decide.ts";
+export * from "./migrate.ts";

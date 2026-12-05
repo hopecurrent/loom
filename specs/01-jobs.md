@@ -109,6 +109,16 @@ tables. It MUST check that the `threads` table holds every column a read
 returns, and MUST refuse, naming the first column the table lacks, when it does
 not.
 
+**`JOB-migrate-status`.** The core MUST name what a migration does with a thread
+of each status, as `actionForState`, a pure function that reads no clock and
+opens no store. A thread that is `landed` gives `copy`; a thread that is
+`waiting`, `ready`, or `parked` gives `move`; a thread that is `running` or
+`candidate` gives `leave`, because work that has started finishes in the install
+where the work started. The function MUST return one of those three and MUST NOT
+return `already-here`, which a later rule may use. The choice MUST be written as
+a switch with no default branch, so that a status with no row is refused by the
+type checker.
+
 ### 2.2 Content
 
 **`JOB-where`.** A job MUST name its `repo` and its `base`.
