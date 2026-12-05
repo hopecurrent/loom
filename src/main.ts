@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 import { VERSION } from "./version.ts";
 import { amendmentCommand } from "./amendment.ts";
-import { approveCommand, withdrawCommand } from "./approve.ts";
+import { approveCommand, resumeCommand, withdrawCommand } from "./approve.ts";
 import { approvedCommand } from "./approved.ts";
 import { brokerCommand, USAGE } from "./cli.ts";
 import { costCommand } from "./cost.ts";
@@ -66,6 +66,18 @@ if (argv[0] === "approve") {
 if (argv[0] === "withdraw") {
   process.exit(
     await withdrawCommand(argv.slice(1), {
+      now: () => Date.now(),
+      out: (line) => console.log(line),
+      err: (line) => console.error(line),
+    }),
+  );
+}
+
+// `resume` starts a stopped issue again: it moves a parked thread back to
+// `ready` (`src/approve.ts`).
+if (argv[0] === "resume") {
+  process.exit(
+    await resumeCommand(argv.slice(1), {
       now: () => Date.now(),
       out: (line) => console.log(line),
       err: (line) => console.error(line),

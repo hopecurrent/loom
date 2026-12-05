@@ -27,6 +27,7 @@ export const USAGE = `usage: loom <command>
   approved --repo=PATH         (the issues the owner approved, read from main)
   approve --repo=NAME --issue=PATH [--base=main]   (open one approved issue's thread)
   withdraw --repo=NAME --issue=ID --reason=TEXT   (take an approval back before it lands)
+  resume  --repo=NAME --issue=ID [--reason=TEXT]  (start a stopped issue again)
   lanes   [--repo=NAME]        (the threads: issue, state, attempts, spend)
   version`;
 

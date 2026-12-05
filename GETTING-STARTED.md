@@ -211,6 +211,23 @@ writes no row, when the file is not there at that commit, when its front matter
 holds no `approved:` date there, when the target and issue already have a
 thread, or when a `blocked-by` id has no thread yet.
 
+## Stop an issue, and start it again
+
+`loom withdraw` takes an approval back before it lands, and `loom resume`
+starts a stopped issue again:
+
+    ./bin/loom withdraw --repo=app --issue=ID --reason=TEXT
+    ./bin/loom resume   --repo=app --issue=ID [--reason=TEXT]
+
+A withdrawal parks the thread with the owner's reason, and the tick leaves a
+parked thread alone. A resume moves a parked thread back to `ready`, and the
+next pass queues an attempt for it. It prints one line naming the target, the
+issue and the new state, and it exits 0. It refuses, exits 1, and writes
+nothing, when there is no thread for that issue, when the thread is not parked,
+or when the issue was withdrawn: a withdrawn issue is approved again by a
+commit that adds its `approved:` line, not by this command. A missing or
+unknown flag exits 2.
+
 ## Not here yet
 
 The runner, the land, and the `.loom/checks` gate come next. `run`, `land`, `pr`,

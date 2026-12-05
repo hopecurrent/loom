@@ -77,6 +77,20 @@ writing no row, and naming the cause, when the store holds no thread for that
 target and issue, when the thread is `landed`, or when the thread is `running`;
 the last refusal MUST say to cancel the job first.
 
+**`JOB-resume`.** The owner MUST be able to start a stopped issue again with
+`loom resume --repo=NAME --issue=ID [--reason=TEXT]`. The verb MUST move the
+thread for that target and issue from `parked` to `ready`, through the same
+transition a release uses, so the row and its `thread_events` row commit
+together or not at all, and it MUST print one line naming the target, the issue
+and the new state. The resumed thread MUST be in the tick's approved list again,
+so the next pass queues an attempt for it. The verb MUST refuse, with exit
+status 1, writing no row, and naming the cause, when the store holds no thread
+for that target and issue, when the thread is in any state other than `parked`,
+or when the thread was withdrawn, that is when its reason holds
+`NO_LONGER_APPROVED`: only a commit made outside the gate approves an issue
+the owner took back. It MUST exit 2, changing nothing, when a required flag is
+missing or a flag is unknown.
+
 ### 2.2 Content
 
 **`JOB-where`.** A job MUST name its `repo` and its `base`.

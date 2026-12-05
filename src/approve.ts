@@ -16,6 +16,11 @@
  * `loom withdraw` is the other half (0092): it parks one thread, with the
  * owner's reason, through the store's own `park` transition. It refuses a
  * thread loom does not hold, one that landed, and one a run is working on.
+ *
+ * `loom resume` starts a stopped thread again (0100): `parked` → `ready`, through
+ * the store's own `release` transition. It refuses a thread that is not parked,
+ * and one the owner withdrew, because that issue's approval is not loom's to
+ * give back.
  */
 
 import { spawnSync } from "node:child_process";
@@ -33,6 +38,7 @@ import {
   targetName,
   TickError,
 } from "./tick.ts";
+import { NO_LONGER_APPROVED } from "./core/index.ts";
 import type { Thread } from "./core/index.ts";
 import type { ThreadDb, ThreadWrite } from "./thread.ts";
 import { parseModelsAllowed } from "./worker.ts";
@@ -445,6 +451,151 @@ export async function withdrawCommand(
   } catch (error) {
     if (error instanceof ApproveError) {
       err(`loom withdraw: ${error.message}`);
+      return 1;
+    }
+    throw error;
+  } finally {
+    threads.close();
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * `loom resume`: start a stopped issue again (0100).
+ * ------------------------------------------------------------------ */
+
+export const RESUME_USAGE = "usage: loom resume --repo=NAME --issue=ID [--reason=TEXT]";
+
+/** What `resume` started again. */
+export interface Resumed {
+  target: string;
+  issue: string;
+  /** The reason the release wrote on the thread, or null when it wrote none. */
+  reason: string | null;
+}
+
+/** The transitions one resume reads, and the one it writes. */
+export interface ResumeStore {
+  get(target: string, issue: string): Thread | undefined;
+  release(target: string, issue: string, now: number, reason?: string): ThreadWrite;
+}
+
+export interface ResumeInput {
+  target: string;
+  issue: string;
+  reason?: string;
+  now: number;
+  threads: ResumeStore;
+}
+
+/**
+ * Move a `parked` thread back to `ready`, or refuse and write nothing.
+ *
+ * A thread loom does not hold is refused, and so is one in any state other
+ * than `parked`: `release` is the only way out of `parked`, and it is offered
+ * to nothing else. A thread the owner withdrew carries `NO_LONGER_APPROVED` in
+ * its reason, and starting it again would be an approval loom has not been
+ * given, so it is refused: the issue is approved again by its own commit, not
+ * by this command.
+ *
+ * The move itself is the store's own `release` transition, so the row and its
+ * `thread_events` row commit together. A reason is written only when the owner
+ * names one; a resume that names none leaves the thread with no reason, which
+ * is what the release's own default is.
+ */
+export function resume(input: ResumeInput): Resumed {
+  const { target, issue } = input;
+  const thread = input.threads.get(target, issue);
+  if (thread === undefined) {
+    throw new ApproveError(`no thread for ${issue} on ${target}`);
+  }
+  if (thread.state !== "parked") {
+    throw new ApproveError(
+      `${issue} is ${thread.state} on ${target}; only a parked thread can be resumed`,
+    );
+  }
+  if ((thread.reason ?? "").includes(NO_LONGER_APPROVED)) {
+    throw new ApproveError(
+      `${issue} is no longer approved on ${target}; approve it again before it can be resumed`,
+    );
+  }
+  const reason = input.reason?.trim() ?? "";
+  const wrote =
+    reason === ""
+      ? input.threads.release(target, issue, input.now)
+      : input.threads.release(target, issue, input.now, reason);
+  if (!wrote.ok) throw new ApproveError(wrote.message);
+  return { target, issue, reason: wrote.thread.reason };
+}
+
+export interface ResumeDeps {
+  /** The directory loom runs in: where `--repo=NAME` resolves and the store lives. */
+  cwd?: string;
+  now?: () => number;
+  out?: (line: string) => void;
+  err?: (line: string) => void;
+}
+
+/** One line for a thread `resume` started again: its target, issue, and state. */
+export function resumeLine(resumed: Resumed): string {
+  return `resume ${resumed.target}: ${resumed.issue}, ready`;
+}
+
+/**
+ * `loom resume --repo=NAME --issue=ID [--reason=TEXT]`: exit 0 with one line
+ * for the thread it started again, 1 with the cause when it refuses, 2 on
+ * misuse.
+ *
+ * The thread record is loaded here, not at this file's top, as `approve` does:
+ * `src/thread.ts` imports the weaver, and loading it with this module would
+ * close the circle `tick` → `approve` → `thread` → `weaver`.
+ */
+export async function resumeCommand(
+  argv: readonly string[],
+  deps: ResumeDeps = {},
+): Promise<number> {
+  const cwd = deps.cwd ?? process.cwd();
+  const out = deps.out ?? ((line: string) => console.log(line));
+  const err = deps.err ?? ((line: string) => console.error(line));
+
+  const flags: Record<string, string> = {};
+  for (const arg of argv) {
+    const match = /^--([^=]+)=(.*)$/.exec(arg);
+    if (match?.[1] === undefined || match[2] === undefined) {
+      err(RESUME_USAGE);
+      return 2;
+    }
+    flags[match[1]] = match[2];
+  }
+  const repoFlag = flags.repo;
+  const issue = flags.issue;
+  if (repoFlag === undefined || repoFlag === "" || issue === undefined || relative(issue) === "") {
+    err(RESUME_USAGE);
+    return 2;
+  }
+
+  let target: string;
+  try {
+    target = targetName(resolveRepo(repoFlag, cwd));
+  } catch (error) {
+    err(`loom resume: ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
+  }
+
+  const { ThreadDb: Open } = await import("./thread.ts");
+  const threads = Open.open(resolve(cwd, DEFAULT_THREADS_DB));
+  try {
+    const resumed = resume({
+      target,
+      issue: relative(issue),
+      ...(flags.reason === undefined ? {} : { reason: flags.reason }),
+      now: (deps.now ?? Date.now)(),
+      threads,
+    });
+    out(resumeLine(resumed));
+    return 0;
+  } catch (error) {
+    if (error instanceof ApproveError) {
+      err(`loom resume: ${error.message}`);
       return 1;
     }
     throw error;
