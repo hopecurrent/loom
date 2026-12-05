@@ -106,6 +106,64 @@ export function candidateFor(job: Job, cwd: string): Candidate {
   return { repo: resolveRepo(job.repo, cwd), branch: `job/${job.id}`, base: job.base };
 }
 
+/* ------------------------------------------------------------------ *
+ * The choice of merge step
+ * ------------------------------------------------------------------ */
+
+/** Where a target repository names its merge step, read from the base branch. */
+export const FORGE_PATH = ".loom/forge";
+
+/** The two words `.loom/forge` accepts. */
+export type ForgeChoice = "local" | "github";
+
+export const FORGE_CHOICES: readonly ForgeChoice[] = ["local", "github"];
+
+/** The merge step a pass uses when the repository names none. */
+export const DEFAULT_FORGE_CHOICE: ForgeChoice = "local";
+
+/**
+ * The merge step `text` names: the word in `.loom/forge`, with the space and
+ * the line ends around it not counting. `undefined` is a repository with no
+ * such file, which uses the local merge step as it always has.
+ *
+ * The line a refusal prints is the one a pass stops with. It names the word
+ * the file holds and the two words that would have been accepted.
+ */
+export function forgeChoiceOf(text: string | undefined): ForgeChoice {
+  if (text === undefined) return DEFAULT_FORGE_CHOICE;
+  const word = text.trim();
+  if (word === "local" || word === "github") return word;
+  throw new Error(
+    `${FORGE_PATH} names the merge step ${word === "" ? "as nothing" : `\`${word}\``}, ` +
+      `which is neither \`local\` nor \`github\`: it must hold \`local\` or \`github\``,
+  );
+}
+
+/** The file's text at `commit`, or `undefined` when it is not there. */
+function fileAt(repo: string, commit: string, path: string, env: NodeJS.ProcessEnv): string | undefined {
+  const ran = spawnSync("git", ["-C", repo, "show", `${commit}:${path}`], {
+    encoding: "utf8",
+    env: cleanEnv(env),
+  });
+  return (ran.status ?? -1) === 0 ? ran.stdout : undefined;
+}
+
+/**
+ * The merge step the target's base commit names, read from that commit and
+ * never from a job's branch or the working tree: `.loom/checks` is read the
+ * same way (`src/land.ts`), and for the same reason — a candidate that can
+ * change the choice is a candidate that grades itself.
+ *
+ * A repository whose base commit has no `.loom/forge` uses the local step.
+ */
+export function forgeChoice(
+  repo: string,
+  commit: string,
+  env: NodeJS.ProcessEnv = process.env,
+): ForgeChoice {
+  return forgeChoiceOf(fileAt(repo, commit, FORGE_PATH, env));
+}
+
 /** The local adapter: git, a lock, the merge, the checks, the push. */
 export class LocalForge implements Forge {
   private readonly options: LocalForgeOptions;

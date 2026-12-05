@@ -28,6 +28,8 @@ tree. Green there is green. Green on the worker's tree is a claim.
 | land | move `main` to a commit that includes the candidate |
 | checks | the set of checks a target repository requires, owned by the target |
 | checks file | `.loom/checks` in the target repository: one shell command per line |
+| forge file | `.loom/forge` in the target repository: one word, `local` or `github` |
+| merge step | how a candidate becomes a commit on `main`: the local lander, or a pull request the site merges |
 
 ## 2. Requirements
 
@@ -98,6 +100,24 @@ armed.
 > gate cannot always answer in the pass that asks. The two answers it does give
 > are the lander's own policy checks, applied to the diff the site will merge,
 > so a candidate cannot arm auto-merge on a diff that would grade itself.
+
+**`GATE-forge-choice`.** A target repository MUST name its merge step in
+`.loom/forge`, which holds one word, `local` or `github`, and the space and
+line ends around that word MUST NOT count. The gate MUST read the word from
+the base branch's commit and MUST NOT read it from a candidate's branch or the
+working tree. A repository whose base commit holds no `.loom/forge` MUST use
+the local merge step. A file that holds any other word MUST stop the pass
+before it applies an action, with exit status 2 and one line naming that word
+and the two accepted words.
+
+> **Informative.** A repository whose checks are the site's own wants the
+> GitHub merge step, and a repository that builds on this machine wants the
+> local one; the choice is the repository's, not the install's. Reading the
+> file from the base commit is `GATE-checks-source`'s reason again: a candidate
+> that can change the choice is a candidate that grades itself, and `.loom/` is
+> already a path the gate refuses a candidate to touch. The word is checked
+> rather than defaulted, because a mistyped choice silently landed by another
+> step is the failure this requirement exists to make loud.
 
 ### 2.3 The record
 

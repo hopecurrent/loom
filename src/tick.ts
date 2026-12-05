@@ -42,7 +42,7 @@ import type { Action, ApprovedView, LandView, Thread, View } from "./core/index.
 import { decide, isTerminal } from "./core/index.ts";
 import { FIX_TASKS_DIR, MAX_FIX_ATTEMPTS, fixTaskText, taskPathFor } from "./fix.ts";
 import type { Failure } from "./fix.ts";
-import { LocalForge } from "./forge.ts";
+import { FORGE_PATH, LocalForge, forgeChoice } from "./forge.ts";
 import type { Candidate, Forge } from "./forge.ts";
 import { DEFAULT_LAND_DB, LandDb } from "./land.ts";
 import type { LandRecord } from "./land.ts";
@@ -720,7 +720,15 @@ export async function tick(argv: readonly string[], deps: TickDeps = {}): Promis
         });
         const forge =
           deps.forge ??
-          new LocalForge({ cwd, env, now: () => now, db: landPath, holder: `${holder} land` });
+          (await buildForge({
+            repo,
+            base,
+            env,
+            cwd,
+            now: () => now,
+            db: landPath,
+            holder: `${holder} land`,
+          }));
         const actions = (deps.decide ?? decide)(view, now);
         for (const action of actions) {
           out(actionLine(action));
@@ -756,6 +764,50 @@ export async function tick(argv: readonly string[], deps: TickDeps = {}): Promis
     stores.jobs.close();
     stores.threads.close();
   }
+}
+
+/**
+ * The forge a pass offers its candidates to, chosen by the target repository.
+ *
+ * The choice is `.loom/forge` at the base branch's commit (`GATE-forge-choice`),
+ * read here and never from a job's branch or the working tree. A repository
+ * with no such file uses the local merge step. A file with any other word
+ * throws a `TickError` before the pass applies a single action, so a mistyped
+ * choice stops the pass instead of being read as the default.
+ *
+ * The GitHub adapter is loaded only when the file names it, so a repository
+ * that lands locally never loads it.
+ */
+export async function buildForge(input: {
+  repo: string;
+  base: string;
+  env: NodeJS.ProcessEnv;
+  cwd: string;
+  now: () => number;
+  db: string;
+  holder: string;
+}): Promise<Forge> {
+  const commit = commitOf(input.repo, input.base);
+  if (commit === undefined) {
+    throw new TickError(`${input.repo} has no ${input.base}: a tick reads ${FORGE_PATH} there`);
+  }
+  let choice: string;
+  try {
+    choice = forgeChoice(input.repo, commit, input.env);
+  } catch (error) {
+    throw new TickError(error instanceof Error ? error.message : String(error));
+  }
+  if (choice === "github") {
+    const { GitHubForge } = await import("./forge-github.ts");
+    return new GitHubForge({ env: input.env });
+  }
+  return new LocalForge({
+    cwd: input.cwd,
+    env: input.env,
+    now: input.now,
+    db: input.db,
+    holder: input.holder,
+  });
 }
 
 /**

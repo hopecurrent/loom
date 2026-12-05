@@ -228,6 +228,40 @@ or when the issue was withdrawn: a withdrawn issue is approved again by a
 commit that adds its `approved:` line, not by this command. A missing or
 unknown flag exits 2.
 
+## Choose the merge step
+
+A target repository names how a finished branch becomes a commit on `main` in
+`.loom/forge`. The file holds one word: `local` or `github`. Space and line
+ends around the word do not count.
+
+    # .loom/forge, on main, one word
+    local
+
+`local` is the merge step a repository with no such file gets, and it is what
+loom does today: push the branch, take the land lock, merge `main` into it, run
+`.loom/checks` from `main` in a container on this machine, and push the tested
+tree. `github` pushes the branch and opens one pull request, arms auto-merge,
+and reads the pull request's verdict on each pass until the site merges it.
+
+A pass reads the word from the base branch's commit, never from a job's branch
+and never from the working tree, so a branch cannot choose the merge step its
+own landing goes through. `.loom/` is a path the gate refuses a candidate to
+change, so committing `.loom/forge` on a job's branch is refused as `policy`.
+
+A word that is neither is a mistake, and the pass stops rather than pick one:
+`loom weaver tick` exits 2 before it applies an action, and its line names the
+word and the two it accepts.
+
+### What the GitHub merge step needs
+
+The `github` step runs the `gh` command, so it needs:
+
+- `gh` installed and signed in, on the `PATH` the tick runs with, as
+  `gh auth status` reports it for the same user;
+- a `main` branch on GitHub that requires the check named `checks` before it
+  merges. Auto-merge waits for that required check; a site that requires none
+  merges the pull request before its checks have run.
+
 ## Not here yet
 
 The runner, the land, and the `.loom/checks` gate come next. `run`, `land`, `pr`,
