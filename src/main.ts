@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
 import { VERSION } from "./version.ts";
 import { amendmentCommand } from "./amendment.ts";
-import { approveCommand } from "./approve.ts";
+import { approveCommand, withdrawCommand } from "./approve.ts";
 import { approvedCommand } from "./approved.ts";
 import { brokerCommand, USAGE } from "./cli.ts";
 import { costCommand } from "./cost.ts";
@@ -54,6 +54,18 @@ if (argv[0] === "approved") {
 if (argv[0] === "approve") {
   process.exit(
     await approveCommand(argv.slice(1), {
+      now: () => Date.now(),
+      out: (line) => console.log(line),
+      err: (line) => console.error(line),
+    }),
+  );
+}
+
+// `withdraw` takes one approval back before it lands: it parks the thread
+// (`src/approve.ts`).
+if (argv[0] === "withdraw") {
+  process.exit(
+    await withdrawCommand(argv.slice(1), {
       now: () => Date.now(),
       out: (line) => console.log(line),
       err: (line) => console.error(line),

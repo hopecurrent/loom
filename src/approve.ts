@@ -12,6 +12,10 @@
  * the model the deployment allows, and the thread's default budgets. The thread
  * store is the one place it writes, and a refused call writes no row: every
  * refusal happens before `create`.
+ *
+ * `loom withdraw` is the other half (0092): it parks one thread, with the
+ * owner's reason, through the store's own `park` transition. It refuses a
+ * thread loom does not hold, one that landed, and one a run is working on.
  */
 
 import { spawnSync } from "node:child_process";
@@ -26,7 +30,8 @@ import {
   issueModel,
   targetName,
 } from "./tick.ts";
-import type { ThreadDb } from "./thread.ts";
+import type { Thread } from "./core/index.ts";
+import type { ThreadDb, ThreadWrite } from "./thread.ts";
 import { parseModelsAllowed } from "./worker.ts";
 
 export const APPROVE_USAGE = "usage: loom approve --repo=NAME --issue=PATH [--base=main]";
@@ -265,6 +270,164 @@ export async function approveCommand(argv: readonly string[], deps: ApproveDeps 
   } catch (error) {
     if (error instanceof ApproveError) {
       err(`loom approve: ${error.message}`);
+      return 1;
+    }
+    throw error;
+  } finally {
+    threads.close();
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * `loom withdraw`: take the approval back before it lands (0092).
+ * ------------------------------------------------------------------ */
+
+export const WITHDRAW_USAGE =
+  "usage: loom withdraw --repo=NAME --issue=ID --reason=TEXT";
+
+/**
+ * The sentence a withdrawal adds to the reason the owner gave, so a parked
+ * thread whose approval was taken back is one `decide` can name without
+ * reading anything but the thread (`NO_LONGER_APPROVED`, `src/core/decide.ts`).
+ */
+const WITHDRAWN = "is no longer approved";
+
+/** The one line a withdrawal writes on the thread it parks. */
+export function withdrawReason(issue: string, reason: string): string {
+  return `${issue} ${WITHDRAWN}: ${reason.trim()}`;
+}
+
+/** What `withdraw` parked. */
+export interface Withdrawn {
+  target: string;
+  issue: string;
+  /** The reason the thread now carries. */
+  reason: string;
+}
+
+/** The transitions one withdrawal reads, and the one it writes. */
+export interface WithdrawStore {
+  get(target: string, issue: string): Thread | undefined;
+  park(target: string, issue: string, now: number, reason: string): ThreadWrite;
+}
+
+export interface WithdrawInput {
+  target: string;
+  issue: string;
+  reason: string;
+  now: number;
+  threads: WithdrawStore;
+}
+
+/**
+ * Park the thread for one issue, or refuse and write nothing.
+ *
+ * A thread loom does not hold, one that landed, and one a run is working on
+ * are all refused: the first two cannot be moved, and the third is a job the
+ * owner cancels before the thread stops. The park itself is the store's own
+ * transition, so the row and its `thread_events` row commit together.
+ */
+export function withdraw(input: WithdrawInput): Withdrawn {
+  const { target, issue } = input;
+  if (input.reason.trim() === "") {
+    throw new ApproveError("a withdrawal names its reason");
+  }
+  const thread = input.threads.get(target, issue);
+  if (thread === undefined) {
+    throw new ApproveError(`no thread for ${issue} on ${target}`);
+  }
+  if (thread.state === "landed") {
+    throw new ApproveError(
+      `${issue} landed at ${thread.landedCommit ?? "an unknown commit"}; a withdrawal takes back only work that has not landed`,
+    );
+  }
+  if (thread.state === "running") {
+    throw new ApproveError(
+      `${issue} is running; cancel the job first, with loom cancel, then withdraw`,
+    );
+  }
+  const reason = withdrawReason(issue, input.reason);
+  const wrote = input.threads.park(target, issue, input.now, reason);
+  if (!wrote.ok) throw new ApproveError(wrote.message);
+  return { target, issue, reason };
+}
+
+export interface WithdrawDeps {
+  /** The directory loom runs in: where `--repo=NAME` resolves and the store lives. */
+  cwd?: string;
+  now?: () => number;
+  out?: (line: string) => void;
+  err?: (line: string) => void;
+}
+
+/** One line for a thread `withdraw` parked: its target, issue, and state. */
+export function withdrawLine(withdrawn: Withdrawn): string {
+  return `withdraw ${withdrawn.target}: ${withdrawn.issue}, parked`;
+}
+
+/**
+ * `loom withdraw --repo=NAME --issue=ID --reason=TEXT`: exit 0 with one line
+ * for the thread it parked, 1 with the cause when it refuses, 2 on misuse.
+ *
+ * The thread record is loaded here, not at this file's top, as `approve` does:
+ * `src/thread.ts` imports the weaver, and loading it with this module would
+ * close the circle `tick` → `approve` → `thread` → `weaver`.
+ */
+export async function withdrawCommand(
+  argv: readonly string[],
+  deps: WithdrawDeps = {},
+): Promise<number> {
+  const cwd = deps.cwd ?? process.cwd();
+  const out = deps.out ?? ((line: string) => console.log(line));
+  const err = deps.err ?? ((line: string) => console.error(line));
+
+  const flags: Record<string, string> = {};
+  for (const arg of argv) {
+    const match = /^--([^=]+)=(.*)$/.exec(arg);
+    if (match?.[1] === undefined || match[2] === undefined) {
+      err(WITHDRAW_USAGE);
+      return 2;
+    }
+    flags[match[1]] = match[2];
+  }
+  const repoFlag = flags.repo;
+  const issue = flags.issue;
+  const reason = flags.reason;
+  if (
+    repoFlag === undefined ||
+    repoFlag === "" ||
+    issue === undefined ||
+    relative(issue) === "" ||
+    reason === undefined ||
+    reason.trim() === ""
+  ) {
+    err(WITHDRAW_USAGE);
+    return 2;
+  }
+
+  let target: string;
+  try {
+    target = targetName(resolveRepo(repoFlag, cwd));
+  } catch (error) {
+    err(`loom withdraw: ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
+  }
+
+  const { ThreadDb: Open } = await import("./thread.ts");
+  const threads = Open.open(resolve(cwd, DEFAULT_THREADS_DB));
+  try {
+    const withdrawn = withdraw({
+      target,
+      issue: relative(issue),
+      reason,
+      now: (deps.now ?? Date.now)(),
+      threads,
+    });
+    out(withdrawLine(withdrawn));
+    return 0;
+  } catch (error) {
+    if (error instanceof ApproveError) {
+      err(`loom withdraw: ${error.message}`);
       return 1;
     }
     throw error;

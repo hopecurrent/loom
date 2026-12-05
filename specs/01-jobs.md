@@ -56,6 +56,16 @@ when the file holds no `approved:` date at that commit, when the store already
 holds a thread for that target and issue, or when a `blocked-by` id of the
 issue has no thread in the store.
 
+**`JOB-withdraw`.** The owner MUST be able to take an approval back with `loom
+withdraw --repo=NAME --issue=ID --reason=TEXT`. The verb MUST park the thread
+for that target and issue, carrying the reason, through the same transition a
+park uses, so the row and its `thread_events` row commit together or not at
+all. The parked thread MUST be left out of the tick's approved list, and
+`decide` MUST give no action for it. The verb MUST refuse, with exit status 1,
+writing no row, and naming the cause, when the store holds no thread for that
+target and issue, when the thread is `landed`, or when the thread is `running`;
+the last refusal MUST say to cancel the job first.
+
 ### 2.2 Content
 
 **`JOB-where`.** A job MUST name its `repo` and its `base`.
