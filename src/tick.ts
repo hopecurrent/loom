@@ -1207,9 +1207,11 @@ async function reapLease(
 
 /**
  * One attempt: the thread moves to `running` and the job is queued, and the two
- * commit together or not at all. The job takes the thread's input commit, so
- * the run reads the brief the owner approved (`JOB-input-commit`), and the
- * action's model, which `decide` read from the thread (`JOB-model`).
+ * commit together or not at all. A first attempt takes the thread's input
+ * commit, so the run reads the brief the owner approved (`JOB-input-commit`);
+ * a later attempt names none, because its task is a file loom writes outside
+ * the repository (`JOB-next-attempt-input`). The job takes the action's model,
+ * which `decide` read from the thread (`JOB-model`).
  */
 async function enqueueAttempt(
   action: Extract<Action, { kind: "enqueue" }>,
@@ -1245,7 +1247,7 @@ async function enqueueAttempt(
         repo: context.repo,
         base: context.base,
         task,
-        inputCommit: started.thread.inputCommit,
+        inputCommit: started.thread.attempts.length === 1 ? started.thread.inputCommit : null,
         model: action.model,
         agent: context.env.LOOM_AGENT?.trim() || DEFAULT_AGENT,
         createdAt: context.now,

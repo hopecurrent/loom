@@ -212,6 +212,12 @@ the worktree does not hold, MUST fail the run with the reason `configuration`,
 and the agent MUST NOT be started. A job that names no `input_commit` reads its
 `task` where it stands, and this rule does not apply to it.
 
+**`JOB-next-attempt-input`.** The job that the tick queues for the first attempt
+of a thread MUST name the thread's input commit. The job that the tick queues
+for a later attempt MUST name no `input_commit`, because its `task` is a file
+that loom writes outside the repository. The tick MUST build the text of that
+file from the issue as the thread's input commit holds it.
+
 **`JOB-model`.** A job MAY name a `model`. When it does, the worker that runs
 the job MUST run that model, and MUST refuse the job before the agent starts,
 spending nothing, when the model is outside its `LOOM_MODELS_ALLOWED`. The run

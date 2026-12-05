@@ -338,6 +338,7 @@ test(
     try {
       const queued = await jobs.job(`${A}-2`);
       assert.equal(queued?.task, taskPath, "the job reads the fix task");
+      assert.equal(queued?.inputCommit, null, "a next attempt names no input commit (JOB-next-attempt-input)");
     } finally {
       jobs.close();
     }
