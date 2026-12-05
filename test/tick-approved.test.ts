@@ -304,6 +304,9 @@ test(
     writeFileSync(moved, brief(B, [], "2026-12-03", 9));
     git(f.repo, ["add", "-A"]);
     git(f.repo, ["commit", "--quiet", "-m", "chore: the issue moves"]);
+    // The move is made on the remote, where main lives (0099): the clone's own
+    // main fetches from the remote's and is never a commit the remote lacks.
+    git(f.repo, ["push", "--quiet", "origin", "main"]);
     const main = git(f.repo, ["rev-parse", "HEAD"]);
 
     const pass = await f.run({ main });

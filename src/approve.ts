@@ -24,11 +24,14 @@ import { FrontMatterApproved } from "./approved.ts";
 import type { ApprovedIssue } from "./approved.ts";
 import { resolveRepo } from "./runner.ts";
 import {
+  BaseDivergedError,
   DEFAULT_THREAD_BUDGET_ATTEMPTS,
   DEFAULT_THREAD_BUDGET_MICRO_USD,
   DEFAULT_THREADS_DB,
+  fetchRemote,
   issueModel,
   targetName,
+  TickError,
 } from "./tick.ts";
 import type { Thread } from "./core/index.ts";
 import type { ThreadDb, ThreadWrite } from "./thread.ts";
@@ -219,6 +222,10 @@ export function approveLine(opened: Approved): string {
  * `loom approve --repo=NAME --issue=PATH [--base=main]`: exit 0 with one line
  * for the thread it opened, 1 with the cause when it refuses, 2 on misuse.
  *
+ * The clone's `base` is updated from the remote before the issue is read, with
+ * the fetch a pass uses (`JOB-base-current`): an issue the owner approved on
+ * the remote is one an approval can find without a hand on the clone.
+ *
  * The thread record is loaded here, not at this file's top: `src/thread.ts`
  * imports the weaver, so loading it with this module would close the circle
  * `tick` → `approve` → `thread` → `weaver`.
@@ -252,6 +259,16 @@ export async function approveCommand(argv: readonly string[], deps: ApproveDeps 
   } catch (error) {
     err(`loom approve: ${error instanceof Error ? error.message : String(error)}`);
     return 1;
+  }
+
+  try {
+    fetchRemote(repo, base);
+  } catch (error) {
+    if (error instanceof TickError || error instanceof BaseDivergedError) {
+      err(`loom approve: ${error.message}`);
+      return 1;
+    }
+    throw error;
   }
 
   const { ThreadDb: Open } = await import("./thread.ts");
