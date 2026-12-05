@@ -200,6 +200,19 @@ what lets a pass queue its first attempt. A file on `main` with an `approved:`
 line and no thread is never worked, which is what keeps work that landed before
 the tick existed from being run a second time.
 
+## Hand loom one issue
+
+`loom approve` hands loom one issue:
+
+    ./bin/loom approve --repo=app --issue=plan/issues/0090-add-loom-approve.md [--base=main]
+
+It reads the file at `--base`'s commit, never the working tree, and opens one
+thread for it in `waiting`, with that commit as the thread's input commit. It
+prints one line naming the issue, the commit and the state. It refuses, and
+writes no row, when the file is not there at that commit, when its front matter
+holds no `approved:` date there, when the target and issue already have a
+thread, or when a `blocked-by` id has no thread yet.
+
 ## Not here yet
 
 The runner, the land, and the `.loom/checks` gate come next. `run`, `land`, `pr`,
