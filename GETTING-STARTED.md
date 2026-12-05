@@ -6,7 +6,7 @@ Loom needs Node 24 and git. Run it from the checkout; nothing goes on the PATH.
 
     npm ci
     ./checks                 # node --test, eslint, tsc
-    ./bin/loom version       # loom 0.1.1
+    ./bin/loom version       # loom 0.1.2
 
 ## Use the broker
 
