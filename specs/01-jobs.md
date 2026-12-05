@@ -91,6 +91,15 @@ or when the thread was withdrawn, that is when its reason holds
 the owner took back. It MUST exit 2, changing nothing, when a required flag is
 missing or a flag is unknown.
 
+**`JOB-thread-copy`.** The store MUST be able to write a whole thread, with its
+history, as another store returned it, through `copyIn`, in one transaction. It
+MUST write every field of that thread as given, `createdAt` and `updatedAt`
+included, and MUST append one `thread_events` row whose transition is `copy-in`,
+whose `from_state` and `to_state` are the thread's own state, and whose detail
+is the one the caller hands in, so the row and its event commit together or not
+at all. It MUST refuse, writing no row and appending no event, when the store
+already holds a thread for that target and issue.
+
 ### 2.2 Content
 
 **`JOB-where`.** A job MUST name its `repo` and its `base`.

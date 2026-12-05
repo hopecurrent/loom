@@ -242,6 +242,26 @@ export class ThreadDb {
     });
   }
 
+  /**
+   * Write a thread that already has a history, as another store returned it,
+   * and log the copy. A thread the store already holds is refused; that one
+   * stands.
+   */
+  copyIn(thread: Thread, at: number, detail: string): ThreadWrite {
+    return this.inTransaction(() => {
+      if (this.get(thread.target, thread.issue) !== undefined) {
+        return {
+          ok: false as const,
+          reason: "invalid" as const,
+          message: `a thread for ${thread.issue} on ${thread.target} already exists`,
+        };
+      }
+      this.write(thread);
+      const event = this.appendEvent(at, thread, "copy-in", thread.state, detail);
+      return { ok: true as const, thread, event };
+    });
+  }
+
   /** `waiting` → `ready`. */
   makeReady(target: string, issue: string, now: number): ThreadWrite {
     return this.apply(target, issue, now, "make-ready", (thread, at) => makeReady(thread, at));
