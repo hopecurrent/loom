@@ -74,6 +74,16 @@ MUST NOT force-push `main` and MUST NOT rewrite a landed commit.
 **`GATE-reject`.** A candidate whose merged tree fails a check MUST be rejected
 and MUST NOT land. It MUST be recorded as rejected, with the failing check.
 
+**`GATE-github-submit`.** On a hosted forge, a candidate MUST have at most one
+open pull request. Offering a candidate that already has an open pull request
+MUST NOT open a second one.
+
+> **Informative.** A forge whose submit runs on every tick would otherwise add
+> a pull request a tick, and the site's checks and its reviewers would see the
+> same candidate several times. The adapter asks the site for the branch's open
+> pull requests first and opens one only when the answer is none; a create the
+> site refuses because one already exists is not a failure.
+
 ### 2.3 The record
 
 **`GATE-evidence`.** A landing MUST record the candidate, the base it was tested
