@@ -11,7 +11,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { Store } from "../src/store.ts";
-import { applyAction, DEFAULT_THREADS_DB, issueModel, tickCommand } from "../src/tick.ts";
+import {
+  applyAction,
+  DEFAULT_THREADS_DB,
+  issueModel,
+  openApprovedThread,
+  tickCommand,
+} from "../src/tick.ts";
 import { ThreadDb as ThreadStore } from "../src/thread.ts";
 import type { Action, Job, Thread } from "../src/core/index.ts";
 import type { tick } from "../src/tick.ts";
@@ -167,16 +173,21 @@ async function attemptOf(home: string): Promise<{ job: Job | undefined; lease: b
 }
 
 /**
- * Open the thread and run one attempt, as two passes of the tick do: the first
- * opens the thread, `makeReady` moves it, and the second queues the job and
- * moves the thread to `running`. The move is the core's own transition, so the
- * state is one the loop reaches and not one a shortcut wrote.
+ * Open the thread, as `loom approve` does, and run one attempt as a pass of the
+ * tick does: `makeReady` moves it, and the pass queues the job and moves the
+ * thread to `running`. The move is the core's own transition, so the state is
+ * one the loop reaches and not one a shortcut wrote.
  */
 async function started(f: Fixture): Promise<void> {
-  const opened = await f.run({ main: f.main });
-  assert.deepEqual(kinds(opened.lines), ["open-thread"]);
   const threads = ThreadStore.open(join(f.home, DEFAULT_THREADS_DB));
   try {
+    openApprovedThread(threads, {
+      target: "app",
+      issue: A,
+      inputCommit: f.main,
+      model: issueModel([ALLOWED], ALLOWED),
+      createdAt: NOW,
+    });
     const ready = threads.makeReady("app", A, NOW);
     assert.equal(ready.ok, true, ready.ok ? "" : ready.message);
   } finally {
@@ -185,7 +196,7 @@ async function started(f: Fixture): Promise<void> {
   const queued = await f.run({ main: f.main });
   assert.deepEqual(kinds(queued.lines), ["enqueue"]);
   const thread = threadOf(f.home);
-  assert.equal(thread?.state, "running", "the second pass moved the thread to running");
+  assert.equal(thread?.state, "running", "the pass moved the thread to running");
 }
 
 /**
@@ -369,8 +380,8 @@ test(
   }),
 );
 
-test("an open-thread action on the base writes a thread the cancel case reads", () => {
-  // The model a tick opens a thread with, named here so a case that reads the
-  // thread's model reads the tick's own answer.
+test("the thread the cancel case opens carries the model the deployment allows", () => {
+  // The model `loom approve` opens the thread with, named here so a case that
+  // reads the thread's model reads the same answer the command gives it.
   assert.equal(issueModel([ALLOWED], ALLOWED), ALLOWED);
 });

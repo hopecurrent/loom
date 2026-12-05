@@ -41,6 +41,13 @@ import { isTerminal } from "./states.ts";
 import type { Job, Lease } from "./states.ts";
 import type { Thread } from "./thread.ts";
 
+/**
+ * The sentence a withdrawal writes on the thread it parks (`loom withdraw`,
+ * 0092). A thread the tick's approved list leaves out, and whose park carries
+ * this sentence, is one the owner took back.
+ */
+export const NO_LONGER_APPROVED = "is no longer approved";
+
 /** An issue the owner approved, as the `Approved` port returns it. */
 export interface ApprovedView {
   /** The issue's id. */
@@ -278,22 +285,19 @@ function mayStart(view: View, thread: Thread): boolean {
 }
 
 /**
- * Every blocker has landed on the target, and is still approved. An issue
- * that lost its approval is not a blocker that landed, whichever state its
- * thread holds: the thread is cancelled, so its state is the record of work
- * the owner has taken back.
- *
- * The approval is read with the blockers, so a blocker that lost its approval
- * does not open the thread behind it: no `enqueue` without an approved issue
- * holds for the chain, not only for the issue being started.
+ * Every blocker has landed on the target. A blocker that has not landed is not
+ * one that landed, whatever state its thread holds and whether the owner's
+ * approval still covers it: an issue that lost its approval never lands, so it
+ * holds the issue behind it, and `no enqueue without an approved issue` holds
+ * for the chain, not only for the issue being started.
  */
 function blockersLanded(view: View, target: string, blockedBy: readonly string[]): boolean {
-  const approved = new Set(view.approved.map((issue) => issue.id));
   return blockedBy.every((id) => {
-    if (!approved.has(id)) return false;
     const thread = threadFor(view, target, id);
-    if (thread === undefined || thread.state !== "landed") return false;
-    return !withdrawn(view, thread);
+    // A landed thread is work that is on `main`, whatever the approved list
+    // says: the list holds the threads still in the loop
+    // (`JOB-approved-from-store`), and the land is the owner's word.
+    return thread !== undefined && thread.state === "landed";
   });
 }
 
@@ -341,13 +345,27 @@ function lastLand(view: View, branch: string, head: string, main: string): LandV
 /**
  * A thread the owner's approval no longer covers. The approved issues are the
  * whole of what may be worked, so a thread whose issue is not among them is
- * one a person took back. The approval is read from `main` (`src/approved.ts`),
- * so the owner's word is the one thing that takes a thread out of the loop.
+ * one a person took back, or one that already landed. The approval is read from
+ * the owner's word (`src/approved.ts`), which is the one thing that takes a
+ * thread out of the loop.
+ *
+ * A landed thread is left out of the tick's list because the work is on `main`
+ * (`JOB-approved-from-store`), and it is never withdrawn. A parked thread is
+ * out of the loop already, and the park is where a withdrawal is written
+ * (`loom withdraw`); a parked thread is withdrawn when that is its reason.
  */
 function withdrawn(view: View, thread: Thread): boolean {
-  return !view.approved.some(
+  const listed = view.approved.some(
     (issue) => issue.target === thread.target && issue.id === thread.issue,
   );
+  if (listed) return false;
+  // A landed thread is left out of the list because its work is on `main`
+  // (`JOB-approved-from-store`), not because the owner took it back.
+  if (thread.state === "landed") return false;
+  // A parked thread is the one shape that says the withdrawal itself: `loom
+  // withdraw` parks it with this sentence (`JOB-withdraw`).
+  if (thread.state === "parked") return (thread.reason ?? "").includes(NO_LONGER_APPROVED);
+  return true;
 }
 
 /**

@@ -11,7 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { applyAction, DEFAULT_THREADS_DB, tickCommand } from "../src/tick.ts";
+import { applyAction, DEFAULT_THREADS_DB, openApprovedThread, tickCommand } from "../src/tick.ts";
 import { ThreadDb as ThreadStore } from "../src/thread.ts";
 import type { Action, Thread } from "../src/core/index.ts";
 import type { tick } from "../src/tick.ts";
@@ -299,18 +299,24 @@ test(
 test(
   "a tick with no action changes no store's bytes",
   withRepo(async (f) => {
-    // Passes until there is nothing left to do, so every store a pass opens is
-    // already made; then one more, which `decide` answers with no action.
-    let quietAt = 0;
-    for (let pass = 0; pass < 10; pass += 1) {
-      const ran = await f.run({ main: f.main });
-      assert.equal(ran.code, 0);
-      if (ran.lines.length === 0) {
-        quietAt = pass;
-        break;
-      }
+    // The thread is opened, as `loom approve` opens it, and left `waiting`: a
+    // pass then has nothing to do, because `makeReady` is a person's move, and
+    // the store a pass reads is settled before the pass it is read against.
+    const threads = ThreadStore.open(join(f.home, DEFAULT_THREADS_DB));
+    try {
+      openApprovedThread(threads, {
+        target: "app",
+        issue: A,
+        inputCommit: f.main,
+        model: ALLOWED,
+        createdAt: NOW,
+      });
+    } finally {
+      threads.close();
     }
-    assert.ok(quietAt > 0, "a pass with nothing to do was reached");
+    const ran = await f.run({ main: f.main });
+    assert.equal(ran.code, 0);
+    assert.deepEqual(ran.lines, [], "a pass with nothing to do prints nothing");
     const before = stateOf(f.home);
 
     let asked = 0;

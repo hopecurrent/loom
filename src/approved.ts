@@ -11,9 +11,16 @@
  * The adapter reads the front matter of `plan/issues/*.md` at `main`, with
  * `git show`. It never reads the working tree, so an uncommitted edit approves
  * nothing.
+ *
+ * The second adapter reads the thread store instead: an issue is in the view
+ * when it has a thread that is neither `landed` nor `parked`, which is what
+ * `loom approve` writes (`JOB-approved-from-store`). The tick uses that one, so
+ * a file on `main` with an `approved:` line and no thread is not worked a
+ * second time.
  */
 
 import { spawnSync } from "node:child_process";
+import type { Thread } from "./core/index.ts";
 
 /** The directory the adapter reads, relative to the repository's root. */
 export const ISSUES_DIR = "plan/issues";
@@ -33,6 +40,14 @@ export interface ApprovedIssue {
   priority: number;
   /** The issue's budget in units, absent when it states none. */
   budget?: number;
+}
+
+/** One issue that has a thread: what the thread is, and what the issue says. */
+export interface ThreadApprovedIssue extends ApprovedIssue {
+  /** The commit the thread runs from: its input commit. */
+  commit: string;
+  /** The model the thread runs. */
+  model: string;
 }
 
 /** Why the adapter could not read an issue's approval, and which file. */
@@ -234,6 +249,145 @@ export class FrontMatterApproved implements Approved {
 
   approved(repo: string): ApprovedIssue[] {
     return this.read(repo).issues;
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * the second adapter
+ * ------------------------------------------------------------------ */
+
+/** The threads one target has, the commit they are worked from, and `main`. */
+export interface ThreadApprovedOptions {
+  /** The target whose threads are read. */
+  target: string;
+  /** The threads themselves. */
+  threads: readonly Thread[];
+  /**
+   * The branch the owner's word is read from when a thread's own record cannot
+   * say it. Defaults to `main`.
+   */
+  base?: string;
+}
+
+/**
+ * An issue's own front matter at `commit`: the ids it waits on, and its
+ * priority. A file that is not there, or has no front matter, says nothing, so
+ * the issue waits on nothing and holds priority 0.
+ */
+function statedAt(
+  repo: string,
+  commit: string,
+  issue: string,
+): { blockedBy: string[]; priority: number } | undefined {
+  const text = fileAt(repo, commit, `${ISSUES_DIR}/${issue}.md`);
+  if (text === undefined) return undefined;
+  const front = frontMatter(text);
+  if (front === undefined) return undefined;
+  const found = keys(front);
+  return { blockedBy: ids(found.get("blocked-by") ?? ""), priority: number(found.get("priority")) ?? 0 };
+}
+
+/**
+ * The second adapter: the issues that have a thread on this target, other than
+ * a `landed` one, which is done, and a `parked` one, which waits on a person's
+ * word.
+ *
+ * It lists no directory: each entry's `blocked-by` and priority are read from
+ * the issue's file at the thread's own input commit, with `git show`, so an
+ * issue approved before the thread was opened carries what it said then. An
+ * entry's commit is the thread's input commit; the thread is what says which
+ * model the issue runs. A thread whose issue has no `approved:` line at that
+ * commit is refused, and the file is named in `read().problems`.
+ *
+ * The port's `approved(repo)` answers without that check, as the first adapter
+ * does; the tick reads `approvedFor` and hears the refusal.
+ *
+ * A thread whose issue has no `approved:` date at `main` any more is left out
+ * too, which is how a withdrawal made by removing the line reaches the tick.
+ * A withdrawn thread that `loom withdraw` parked is out of the list by its
+ * state; `decide` reads the park's reason for it.
+ */
+export class ThreadApproved implements Approved {
+  private readonly target: string;
+  private readonly threads: readonly Thread[];
+  private readonly base: string;
+
+  constructor(options: ThreadApprovedOptions) {
+    this.target = options.target;
+    this.threads = options.threads;
+    this.base = options.base ?? "main";
+  }
+
+  /** The port's read, with nothing to list: this adapter reads `readFor`. */
+  read(): ApprovedAnswer {
+    return { issues: [], problems: [] };
+  }
+
+  /** The port's answer, without the threads whose issue is not approved. */
+  approved(repo: string): ThreadApprovedIssue[] {
+    return this.approvedFor(repo);
+  }
+
+  /** The issues whose threads are still in the loop, in id order. */
+  approvedFor(repo: string): ThreadApprovedIssue[] {
+    return this.readFor(repo).issues;
+  }
+
+  /** The same answer, with the threads whose issue is not approved at its commit. */
+  readFor(repo: string): { issues: ThreadApprovedIssue[]; problems: ApprovedProblem[] } {
+    const issues: ThreadApprovedIssue[] = [];
+    const problems: ApprovedProblem[] = [];
+    const head = commitOf(repo, this.base);
+    for (const thread of this.threads) {
+      if (thread.target !== this.target) continue;
+      if (thread.state === "landed" || thread.state === "parked") continue;
+      const path = `${ISSUES_DIR}/${thread.issue}.md`;
+      const text = fileAt(repo, thread.inputCommit, path);
+      const front = text === undefined ? undefined : frontMatter(text);
+      if (front === undefined) {
+        problems.push({
+          file: path,
+          problem: `the thread's commit ${thread.inputCommit} does not hold the issue's front matter`,
+        });
+        continue;
+      }
+      const found = keys(front);
+      const date = found.get("approved") ?? "";
+      if (!APPROVED.test(date)) {
+        problems.push({
+          file: path,
+          problem:
+            date === ""
+              ? `the issue has no approved date at the thread's commit ${thread.inputCommit}`
+              : `approved is "${date}", not a YYYY-MM-DD date`,
+        });
+        continue;
+      }
+      // The owner may have taken the line away since: the thread is read from
+      // the commit it was opened at, and `main` is where the word lives now.
+      if (head !== undefined && head !== thread.inputCommit) {
+        const now = fileAt(repo, head, path);
+        const today = now === undefined ? undefined : frontMatter(now);
+        const still = today === undefined ? "" : (keys(today).get("approved") ?? "");
+        if (!APPROVED.test(still)) continue;
+      }
+      const stated = statedAt(repo, thread.inputCommit, thread.issue);
+      issues.push({
+        id: thread.issue,
+        task: path,
+        blockedBy: stated?.blockedBy ?? [],
+        priority: stated?.priority ?? 0,
+        commit: thread.inputCommit,
+        model: thread.model,
+      });
+    }
+
+    issues.sort((a, b) => {
+      const [na, sa] = sortKey(a.id);
+      const [nb, sb] = sortKey(b.id);
+      return na - nb || sa.localeCompare(sb);
+    });
+    return { issues, problems };
   }
 }
 

@@ -189,6 +189,17 @@ The tick takes a lock per target, so a pass that runs long makes the next one
 exit 0 rather than overlap. Neither the timer nor the tick starts a worker: a
 worker is its own program, `bin/loom-worker`.
 
+The tick starts work only for an issue that has a thread, so an `approved:`
+line in `plan/issues` is not what reaches it. An issue reaches the tick when
+its owner hands it in with `loom approve`:
+
+    ./bin/loom approve --repo=NAME --issue=plan/issues/<id>-<slug>.md
+
+That opens the thread in state `waiting`, and a person's move to `ready` is
+what lets a pass queue its first attempt. A file on `main` with an `approved:`
+line and no thread is never worked, which is what keeps work that landed before
+the tick existed from being run a second time.
+
 ## Not here yet
 
 The runner, the land, and the `.loom/checks` gate come next. `run`, `land`, `pr`,

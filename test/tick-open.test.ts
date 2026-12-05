@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-Proprietary
-// 0077: the tick applies `open-thread` and `enqueue`. The first pass over an
-// approved issue opens its thread; the next pass, with the thread there, queues
-// its job. A tick stopped after the thread is written leaves a state the next
-// tick completes. Every case builds a real repository with a real `main`,
-// because the approved issues and their commit are read from git.
+// 0077: the tick applies `open-thread` and `enqueue`. The thread is opened
+// before the pass by `openApprovedThread`, the write `loom approve` makes
+// (`JOB-approved-from-store`), and the pass queues its job. A tick stopped
+// after the thread is written leaves a state the next tick completes. Every
+// case builds a real repository with a real `main`, because the issues' text
+// and their commit are read from git.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -15,6 +16,7 @@ import {
   applyAction,
   DEFAULT_THREADS_DB,
   issueModel,
+  openApprovedThread,
   tickCommand,
 } from "../src/tick.ts";
 import { ThreadDb as ThreadStore } from "../src/thread.ts";
@@ -175,22 +177,36 @@ function makeReady(home: string, issue: string, now: number = NOW): void {
   }
 }
 
-test(
-  "an approved issue becomes a thread on the first tick and a job on the second",
-  withRepo(async (f) => {
-    const first = await f.run({ main: f.main });
-    assert.equal(first.code, 0);
-    assert.deepEqual(kinds(first.lines), ["open-thread"]);
+/**
+ * Open the thread the tick reads, as `loom approve` does: state `waiting`, the
+ * commit the issue was approved at, and the model the deployment allows.
+ */
+function openThread(home: string, main: string): Thread {
+  const threads = ThreadStore.open(join(home, DEFAULT_THREADS_DB));
+  try {
+    return openApprovedThread(threads, {
+      target: "app",
+      issue: A,
+      inputCommit: main,
+      model: issueModel([ALLOWED], ALLOWED),
+      createdAt: NOW,
+    });
+  } finally {
+    threads.close();
+  }
+}
 
-    const thread = threadOf(f.home, A);
-    assert.notEqual(thread, undefined, "the first tick opened the thread");
-    assert.equal(thread?.state, "waiting", "the tick that opens a thread starts no attempt");
+test(
+  "a thread the owner handed in becomes a job on the pass after it is opened",
+  withRepo(async (f) => {
+    const opened = openThread(f.home, f.main);
+    assert.equal(opened.state, "waiting", "an opened thread starts no attempt");
     assert.equal(
-      thread?.inputCommit,
+      opened.inputCommit,
       f.main,
       "the thread starts from the commit the issue was approved at",
     );
-    assert.equal(thread?.model, issueModel([ALLOWED], ALLOWED));
+    assert.equal(opened.model, issueModel([ALLOWED], ALLOWED));
 
     makeReady(f.home, A);
     const second = await f.run({ main: f.main });
@@ -224,20 +240,23 @@ test(
 );
 
 test(
-  "a tick stopped after the open leaves a state the next tick completes",
+  "a tick that stops before the thread is made ready leaves a state the next tick completes",
   withRepo(async (f) => {
-    const first = await f.run({ main: f.main });
-    assert.deepEqual(kinds(first.lines), ["open-thread"]);
+    const first = openThread(f.home, f.main);
+    assert.equal(first.state, "waiting");
 
-    // What a stop after `open-thread` leaves: the thread is in the store, and
-    // no job names it. The next pass reads exactly that state.
+    // What a stop before the job leaves: the thread is in the store, and no job
+    // names it. The next pass reads exactly that state.
     assert.deepEqual(states(f.home), [[A, "waiting"]]);
     const jobs = Store.open(join(f.home, "var", "loom.db"));
     try {
-      assert.deepEqual(await jobs.jobs(), [], "the stop came after the open and before the job");
+      assert.deepEqual(await jobs.jobs(), [], "no job names the waiting thread");
     } finally {
       jobs.close();
     }
+
+    const waiting = await f.run({ main: f.main });
+    assert.deepEqual(kinds(waiting.lines), [], "a waiting thread is not started by a pass");
 
     makeReady(f.home, A);
     const second = await f.run({ main: f.main });
@@ -255,10 +274,10 @@ test(
 test(
   "a second open writes no second thread, and the pass still queues the job",
   withRepo(async (f) => {
-    // A pass stopped after `open-thread` wrote the thread and no job. Running
-    // that `open-thread` again writes nothing, and the next tick queues the
-    // job the stop left out.
-    await f.run({ main: f.main });
+    // The thread is open and no job names it, as a stop before the job leaves
+    // it. Running that `open-thread` again writes nothing, and the pass queues
+    // the job the stop left out.
+    openThread(f.home, f.main);
     const threads = ThreadStore.open(join(f.home, DEFAULT_THREADS_DB));
     const jobs = Store.open(join(f.home, "var", "loom.db"));
     const open: Action = {
@@ -295,7 +314,7 @@ test(
   "a next attempt takes its task text from fixTaskText",
   withRepo(async (f) => {
     // The first attempt runs and ends red, as a run's result leaves it.
-    await f.run({ main: f.main });
+    openThread(f.home, f.main);
     const threads = ThreadStore.open(join(f.home, DEFAULT_THREADS_DB));
     try {
       threads.makeReady("app", A, NOW);

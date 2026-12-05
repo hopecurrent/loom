@@ -19,7 +19,7 @@ import test from "node:test";
 import { DEFAULT_LAND_DB } from "../src/land.ts";
 import { LandDb } from "../src/land.ts";
 import { Store } from "../src/store.ts";
-import { applyAction, DEFAULT_THREADS_DB, tickCommand } from "../src/tick.ts";
+import { applyAction, DEFAULT_THREADS_DB, openApprovedThread, tickCommand } from "../src/tick.ts";
 import { ThreadDb as ThreadStore } from "../src/thread.ts";
 import type { Action, Job, Thread } from "../src/core/index.ts";
 import type { tick } from "../src/tick.ts";
@@ -244,6 +244,28 @@ function threadOf(home: string, issue: string): Thread | undefined {
   }
 }
 
+/**
+ * Open the threads the cases work, as `loom approve` opens them: `waiting`, at
+ * the commit `main` holds, on the model the deployment allows. The tick works
+ * only an issue that has a thread (`JOB-approved-from-store`).
+ */
+function openThread(f: Fixture, issues: readonly string[]): void {
+  const threads = ThreadStore.open(join(f.home, DEFAULT_THREADS_DB));
+  try {
+    for (const issue of issues) {
+      openApprovedThread(threads, {
+        target: "app",
+        issue,
+        inputCommit: f.main(),
+        model: ALLOWED,
+        createdAt: NOW,
+      });
+    }
+  } finally {
+    threads.close();
+  }
+}
+
 /** Make one thread `ready`, as a person's `make-ready` does. */
 function makeReady(home: string, issue: string): void {
   const threads = ThreadStore.open(join(home, DEFAULT_THREADS_DB));
@@ -325,14 +347,13 @@ test(
   withRepo([{ id: A, blockedBy: [] }], async (f) => {
     const before = f.main();
 
-    // The first pass opens the thread; the move to `ready` is a person's, as it
-    // is in `test/tick-open.test.ts`.
-    const opened = await f.run();
-    assert.equal(opened.code, 0, opened.errs.join("; "));
-    assert.deepEqual(kinds(opened.lines), ["open-thread"]);
+    // The threads are opened before the passes, as `loom approve` opens them
+    // (`JOB-approved-from-store`); the move to `ready` is a person's, as it is
+    // in `test/tick-open.test.ts`.
+    openThread(f, [A]);
     makeReady(f.home, A);
 
-    // The second pass queues the attempt.
+    // The first pass queues the attempt.
     const queued = await f.run();
     assert.deepEqual(kinds(queued.lines), ["enqueue"]);
     assert.equal(threadOf(f.home, A)?.state, "running");
@@ -396,7 +417,7 @@ test(
 test(
   "a failed first attempt and a green second attempt end on main",
   withRepo([{ id: A, blockedBy: [] }], async (f) => {
-    await f.run();
+    openThread(f, [A]);
     makeReady(f.home, A);
     await f.run();
     assert.equal(threadOf(f.home, A)?.state, "running");
@@ -474,7 +495,7 @@ test(
 test(
   "a removal that runs twice leaves nothing, and a worktree already gone is nothing to do",
   withRepo([{ id: A, blockedBy: [] }], async (f) => {
-    await f.run();
+    openThread(f, [A]);
     makeReady(f.home, A);
     await f.run();
     await runAgent(f, `${A}-1`, "a.txt");
@@ -523,7 +544,7 @@ test(
 test(
   "a refused land sends the thread back to ready with the gate's reason",
   withRepo([{ id: A, blockedBy: [] }], async (f) => {
-    await f.run();
+    openThread(f, [A]);
     makeReady(f.home, A);
     await f.run();
 
@@ -587,7 +608,7 @@ test(
     ],
     async (f) => {
       // Both threads are opened, and both are made ready.
-      await f.run();
+      openThread(f, [A, B]);
       makeReady(f.home, A);
       makeReady(f.home, B);
 
@@ -633,7 +654,7 @@ test(
 test(
   "a landed thread leaves no job branch on the remote",
   withRepo([{ id: A, blockedBy: [] }], async (f) => {
-    await f.run();
+    openThread(f, [A]);
     makeReady(f.home, A);
     await f.run();
     await runAgent(f, `${A}-1`, "a.txt");
@@ -667,7 +688,7 @@ test(
   withRepo(
     [{ id: A, blockedBy: [] }],
     async (f) => {
-      await f.run();
+      openThread(f, [A]);
       makeReady(f.home, A);
       await f.run();
       await runAgent(f, `${A}-1`, "a.txt");
@@ -724,7 +745,7 @@ test(
 test(
   "a land applied with no forge writes no row, and a stale one is refused",
   withRepo([{ id: A, blockedBy: [] }], async (f) => {
-    await f.run();
+    openThread(f, [A]);
     makeReady(f.home, A);
     await f.run();
     await runAgent(f, `${A}-1`, "a.txt");
@@ -820,7 +841,7 @@ test(
 test(
   "a land goes through the forge it is handed, and a moved base keeps the thread a candidate",
   withRepo([{ id: A, blockedBy: [] }], async (f) => {
-    await f.run();
+    openThread(f, [A]);
     makeReady(f.home, A);
     await f.run();
     const made = await runAgent(f, `${A}-1`, "a.txt");

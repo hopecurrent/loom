@@ -35,8 +35,8 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { FrontMatterApproved } from "./approved.ts";
-import type { ApprovedIssue } from "./approved.ts";
+import { ThreadApproved } from "./approved.ts";
+import type { ThreadApprovedIssue } from "./approved.ts";
 import type { Action, ApprovedView, LandView, Thread, View } from "./core/index.ts";
 import { decide } from "./core/index.ts";
 import { FIX_TASKS_DIR, MAX_FIX_ATTEMPTS, fixTaskText, taskPathFor } from "./fix.ts";
@@ -279,7 +279,7 @@ export interface ViewInput {
   env: NodeJS.ProcessEnv;
   /** The commit `base` holds. Default: read from the clone. */
   main?: string;
-  /** The approved issues. Default: the front matter of `main`'s commit. */
+  /** The approved issues. Default: the issue of every thread still in the loop. */
   approved?: readonly ApprovedView[];
   threads: ThreadDb;
   jobs: Store;
@@ -304,6 +304,32 @@ export function issueModel(allowed: readonly string[], deploymentModel: string |
   const named = deploymentModel?.trim() ?? "";
   if (named !== "" && allowed.includes(named)) return named;
   return allowed[0] ?? named;
+}
+
+/**
+ * Open the thread for one issue the owner approved, in state `waiting`, as
+ * `loom approve` does (`JOB-approve`). `src/approve.ts` is the command; this is
+ * the one write it makes, so a caller without the command's checks — a test
+ * that seeds the thread the tick reads — opens the same row.
+ *
+ * The budget and the attempts are the defaults a thread the tick opens takes
+ * (`DEFAULT_THREAD_BUDGET_MICRO_USD`, `DEFAULT_THREAD_BUDGET_ATTEMPTS`).
+ */
+export function openApprovedThread(
+  threads: ThreadDb,
+  input: { target: string; issue: string; inputCommit: string; model: string; createdAt: number },
+): Thread {
+  const written = threads.create({
+    target: input.target,
+    issue: input.issue,
+    inputCommit: input.inputCommit,
+    model: input.model,
+    budgetMicroUsd: DEFAULT_THREAD_BUDGET_MICRO_USD,
+    budgetAttempts: DEFAULT_THREAD_BUDGET_ATTEMPTS,
+    createdAt: input.createdAt,
+  });
+  if (!written.ok) throw new TickError(written.message);
+  return written.thread;
 }
 
 /**
@@ -338,6 +364,9 @@ export function landedHere(records: readonly LandRecord[], target: string): Land
  * `LOOM_MODELS_ALLOWED` as a worker reads them. A cap that is unset or not a
  * cap is `0`: the tick starts nothing rather than starting without a limit. A
  * list that is unset is empty: no model is allowed, so no job is queued.
+ *
+ * The approved issues are the target's threads read from the store, so `main`
+ * is needed only for the commit a land stands on, not for the list.
  */
 export async function buildView(input: ViewInput): Promise<View> {
   const target = input.target ?? targetName(input.repo);
@@ -349,23 +378,30 @@ export async function buildView(input: ViewInput): Promise<View> {
 
   const dayCapMicroUsd = parseDayCap(input.env.LOOM_DAY_CAP_USD) ?? 0;
   const models = parseModelsAllowed(input.env.LOOM_MODELS_ALLOWED);
-  const model = issueModel(models, input.env.LOOM_MODEL);
 
+  const threads = input.threads.all(target);
+  // The approved issues are the threads still in the loop, read from the store
+  // rather than from a scan of `main` (`JOB-approved-from-store`): a file with
+  // an `approved:` line and no thread was never handed to loom, or was worked
+  // before the tick existed, and is not opened a second time. An entry's commit
+  // is its thread's input commit.
   const approved =
     input.approved ??
-    new FrontMatterApproved({ base }).approved(input.repo).map((issue: ApprovedIssue) => ({
-      id: issue.id,
-      target,
-      task: issue.task,
-      blockedBy: issue.blockedBy,
-      priority: issue.priority,
-      commit: main,
-      model,
-    }));
+    new ThreadApproved({ target, threads, base }).approvedFor(input.repo).map(
+      (issue: ThreadApprovedIssue): ApprovedView => ({
+        id: issue.id,
+        target,
+        task: issue.task,
+        blockedBy: issue.blockedBy,
+        priority: issue.priority,
+        commit: issue.commit,
+        model: issue.model,
+      }),
+    );
 
   const view: View = {
     approved,
-    threads: input.threads.all(target),
+    threads,
     jobs: await input.jobs.jobs(),
     leases: await input.jobs.leases(),
     main,

@@ -84,6 +84,18 @@ Selection MUST prefer a higher priority.
 MUST increment `attempts`. A job whose `attempts` has reached `max_attempts`
 MUST NOT be claimable again.
 
+**`JOB-approved-from-store`.** The tick MUST start work for an issue only when
+the issue has a thread: its approved list MUST be one entry for each thread of
+the target that is neither `landed` nor `parked`, and it MUST NOT be built by
+listing a directory or by reading an `approved:` line on its own. An entry's
+`input_commit` MUST be the thread's input commit; its `blocked-by` and priority
+MUST be read from the issue file at that commit.
+
+A file on the target's `main` that carries an `approved:` date and has no
+thread MUST give no action. The owner hands an issue to the tick by opening its
+thread (`loom approve`), so a file that was worked before the tick existed is
+not run a second time.
+
 ### 2.3 States
 
 **`JOB-states`.** A job's state MUST be exactly one of:

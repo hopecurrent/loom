@@ -577,8 +577,12 @@ test("a thread with a blocker that has not landed gives no action", () => {
     putThread(model, threadIn("i2", "waiting"));
     assert.deepEqual(about(model, "i2"), [], `a ${blockerState} blocker moved i2`);
 
-    // The same holds for a thread already marked ready: the blockers decide.
-    putThread(model, threadIn("i2", "ready"));
+    // The same holds for a thread already made ready: the blockers decide.
+    // The fixture's own `threadIn` turns every starting state into `ready`, so
+    // the `waiting` copy is the thread as it stands and the case only names the
+    // state it is about.
+    putThread(model, threadIn("i2", "waiting"));
+    putThread(model, { ...threadIn("i2", "waiting"), state: "ready" });
     assert.deepEqual(about(model, "i2"), [], `a ${blockerState} blocker moved a ready i2`);
   }
 });

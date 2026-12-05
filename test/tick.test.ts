@@ -19,6 +19,7 @@ import {
   actionLine,
   DEFAULT_THREADS_DB,
   issueModel,
+  openApprovedThread,
   targetName,
   tickCommand,
   TickLock,
@@ -210,17 +211,35 @@ function storeBytes(home: string): Map<string, string> {
 }
 
 test(
-  "an approved issue prints one open-thread line",
+  "an issue with no thread prints no line, and its thread is the one that starts it",
   withRepo(async (f) => {
-    // The stores the tick reads exist before the pass, so a pass that wrote to
-    // them could be seen writing.
+    // The approval on `main` is not what starts the work: the thread is
+    // (`JOB-approved-from-store`). With no thread the pass gives nothing, and
+    // one pass after the thread is opened and made ready queues the job.
     const { lines, code, errors } = await f.run({ main: f.main });
     assert.equal(code, 0, `the pass refused: ${errors.join("\n")}`);
-    assert.equal(lines.length, 1, `one line, got:\n${lines.join("\n")}`);
-    assert.match(lines[0] ?? "", /^open-thread app: 0002-a-brief is approved on app/);
+    assert.deepEqual(lines, [], "a file on main with no thread gives no action");
+
+    const threads = ThreadStore.open(join(f.home, DEFAULT_THREADS_DB));
+    try {
+      openApprovedThread(threads, {
+        target: "app",
+        issue: "0002-a-brief",
+        inputCommit: f.main,
+        model: issueModel([ALLOWED], ALLOWED),
+        createdAt: NOW,
+      });
+      assert.equal(threads.makeReady("app", "0002-a-brief", NOW).ok, true);
+    } finally {
+      threads.close();
+    }
+
+    const next = await f.run({ main: f.main });
+    assert.equal(next.code, 0);
     assert.deepEqual(
-      lines.map((line) => line.split(" ")[0]),
-      ["open-thread"],
+      next.lines.map((line) => line.split(" ")[0]),
+      ["enqueue"],
+      "the thread the owner handed in is the one the pass works",
     );
   }),
 );
@@ -297,14 +316,31 @@ test(
 test(
   "the lock is given back, so the next pass runs",
   withRepo(async (f) => {
+    // One thread is opened before the passes, so the first pass queues its job
+    // and the second finds it there: a lock the first pass kept would make the
+    // second print nothing at all.
+    const threads = ThreadStore.open(join(f.home, DEFAULT_THREADS_DB));
+    try {
+      openApprovedThread(threads, {
+        target: "app",
+        issue: "0002-a-brief",
+        inputCommit: f.main,
+        model: issueModel([ALLOWED], ALLOWED),
+        createdAt: NOW,
+      });
+      assert.equal(threads.makeReady("app", "0002-a-brief", NOW).ok, true);
+    } finally {
+      threads.close();
+    }
     const first = await f.run({ main: f.main });
     const second = await f.run({ main: f.main });
     assert.deepEqual(
       first.lines.map((line) => line.split(" ")[0]),
-      ["open-thread"],
+      ["enqueue"],
     );
-    // The first pass wrote the thread; the second reads it, and a thread the
-    // tick has just opened is `waiting`, which decides nothing yet.
+    // The first pass queued the thread's attempt; the second finds it live, and
+    // a running thread has nothing to start. Its running at all is the lock
+    // the first pass took and gave back.
     assert.equal(second.code, 0);
     assert.deepEqual(second.lines, [], "the second pass ran, and the first pass's lock is gone");
   }),
