@@ -92,7 +92,8 @@ A lane opens, starts and closes with a commit that changes its row
 | 0099 | update the base branch from the remote before each scheduler pass | session | done | — | main | `plan/issues/0099-update-the-base-branch-before-each-pass.md` |
 | 0098 | charge a finished run's cost to its issue | session | done | — | main | `plan/issues/0098-charge-a-finished-run-to-its-issue.md` |
 | 0100 | add `loom resume` to restart a stopped issue | session | done | — | withdrawn, 0100b | `plan/issues/0100-add-loom-resume.md` |
-| 0100b | add `loom resume` to restart a stopped issue | session | waiting | — | — | `plan/issues/0100b-add-loom-resume.md` |
+| 0100b | add `loom resume` to restart a stopped issue | session | done | — | main | `plan/issues/0100b-add-loom-resume.md` |
+| 0101 | choose the merge step for each repository | session | waiting | — | — | `plan/issues/0101-choose-the-merge-step-for-each-repository.md` |
 | docs-workflow | The broker and canonizer model, and the proof bar | session | done | — | main | design/exchange.md |
 | gate-hardening | the issue gate refuses the bypasses three review passes found | session | done | — | main | `plan/issues/0008-issue-gate.md` |
 | bar | the checks are the bar, and the tree meets it with no accepted faults | session | done | — | main | `plan/PROTOCOL.md` |
