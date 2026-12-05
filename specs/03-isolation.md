@@ -74,6 +74,9 @@ provider, the cache, and the remote's job-ref namespace.
 **`ISO-log`.** Every worker MUST write a log the fleet can name from the job id,
 and MUST NOT depend on a terminal being attached.
 
+**`ISO-agent-script`.** The script that starts the agent MUST name no path
+outside its arguments and its settings, and MUST NOT print a credential.
+
 ## 3. Informative
 
 The one honest cost here is disk: ten worktrees of a large Rust repository plus
