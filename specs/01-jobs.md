@@ -133,6 +133,27 @@ first row of this table that matches MUST decide the step's action.
 | `here` holds a thread with the same `target` and the same `issue` | `already-here` |
 | any other thread | `actionForState(thread.state)` |
 
+**`JOB-migrate-lines`.** The printable form of a plan MUST be named
+`migrationLines`, a pure function of the steps of a plan and a `dryRun` flag
+that reads no clock and opens no store. It MUST return one line for each step,
+in the order of the steps, and then one last line. The line of a step MUST be
+`migrate TARGET: ISSUE, STATE, WORD`, where `TARGET`, `ISSUE`, and `STATE` are
+the fields of the step's thread and `WORD` is the second column of this table,
+or the third when `dryRun` is true.
+
+| action | `WORD` | `WORD` when `dryRun` is true |
+|---|---|---|
+| `copy` | `copied` | `would copy` |
+| `move` | `moved` | `would move` |
+| `leave` | `left` | `left` |
+| `already-here` | `already here` | `already here` |
+
+The last line MUST be `migrate: A copied, B moved, C left, D already here`,
+where `A`, `B`, `C`, and `D` are the counts of the four actions among the
+steps. When `dryRun` is true it MUST be
+`migrate: A would copy, B would move, C left, D already here`, so a dry run
+counts what it would do in the same words as the lines before it.
+
 ### 2.2 Content
 
 **`JOB-where`.** A job MUST name its `repo` and its `base`.
