@@ -87,6 +87,7 @@ A lane opens, starts and closes with a commit that changes its row
 | 0093 | the GitHub forge adapter opens a pull request and removes the branch | session | waiting | — | — | `plan/issues/0093-github-forge-opens-a-pull-request.md` |
 | 0094 | the GitHub forge adapter takes a pull request to a verdict | session | waiting | 0093 | — | `plan/issues/0094-github-forge-reads-the-verdict.md` |
 | 0095 | the tick picks the forge adapter from `LOOM_FORGE` | session | waiting | 0094 | — | `plan/issues/0095-tick-picks-the-forge-from-the-environment.md` |
+| 0096 | start an approved issue once its blockers have landed | session | waiting | — | — | `plan/issues/0096-tick-starts-a-waiting-thread.md` |
 | docs-workflow | The broker and canonizer model, and the proof bar | session | done | — | main | design/exchange.md |
 | gate-hardening | the issue gate refuses the bypasses three review passes found | session | done | — | main | `plan/issues/0008-issue-gate.md` |
 | bar | the checks are the bar, and the tree meets it with no accepted faults | session | done | — | main | `plan/PROTOCOL.md` |
