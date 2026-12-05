@@ -6,9 +6,14 @@
  * steps into what the owner reads: one line per step, in order, and a last line
  * that counts what the plan does with each action. With `dryRun` the lines read
  * as what would happen, and nothing else changes.
+ *
+ * `applyMigration` carries a plan out against the thread stores of the two
+ * installs (`JOB-migrate-write`): one `copyIn` per copy or move, and a `park`
+ * of the old thread for a move. Nothing else of the old install is written.
  */
 
 import type { MigrationAction, MigrationStep } from "./core/index.ts";
+import type { ThreadDb } from "./thread.ts";
 
 const WORD: Record<MigrationAction, string> = {
   copy: "copied",
@@ -51,4 +56,45 @@ export function migrationLines(
       `${counts.leave} ${words.leave}, ${counts["already-here"]} ${words["already-here"]}`,
   );
   return lines;
+}
+
+/** The two installs a migration runs between, and the time it runs at. */
+export interface MigrationStores {
+  /** The old install's store, open for writing. */
+  from: ThreadDb;
+  /** The new install's store. */
+  here: ThreadDb;
+  /** The folder of the old install. */
+  fromDir: string;
+  /** The folder of the new install. */
+  hereDir: string;
+  now: number;
+}
+
+/**
+ * Carry out `steps`, in order, against the two stores (`JOB-migrate-write`).
+ *
+ * A `copy` writes the thread into the new store; a `move` writes the same copy
+ * and then parks the old thread with the folder it went to. A `leave` and an
+ * `already-here` write nothing. A copy the new store refuses moves nothing,
+ * and an old thread that is already parked keeps its own reason. Any other
+ * refusal of the park is thrown, and the steps before it stay written.
+ */
+export function applyMigration(
+  steps: readonly MigrationStep[],
+  stores: MigrationStores,
+): void {
+  const { from, here, fromDir, hereDir, now } = stores;
+  for (const step of steps) {
+    const { thread, action } = step;
+    if (action !== "copy" && action !== "move") continue;
+    const copied = here.copyIn(thread, now, "from " + fromDir);
+    if (!copied.ok) continue;
+    if (action !== "move") continue;
+    const parked = from.park(thread.target, thread.issue, now, "moved to " + hereDir);
+    if (!parked.ok) {
+      if (parked.reason === "parked") continue;
+      throw new Error(`migrate ${thread.target}: ${thread.issue}: ${parked.message}`);
+    }
+  }
 }

@@ -154,6 +154,24 @@ steps. When `dryRun` is true it MUST be
 `migrate: A would copy, B would move, C left, D already here`, so a dry run
 counts what it would do in the same words as the lines before it.
 
+**`JOB-migrate-write`.** The step of a plan MUST be written to the thread stores
+of the two installs by `applyMigration`, which MUST take the steps and the two
+stores with the folders and the time. It MUST handle the steps in the order of
+the plan, and the action of a step MUST decide the calls:
+
+| action | calls |
+|---|---|
+| `copy` | `here.copyIn(step.thread, now, "from " + fromDir)` |
+| `move` | the same `copyIn` call, then `from.park(target, issue, now, "moved to " + hereDir)` |
+| `leave`, `already-here` | none |
+
+A `copyIn` that returns `ok: false` MUST leave that step with no `park` call,
+and the next step MUST be handled. A `park` that returns `ok: false` with the
+reason `parked` MUST leave the old thread with its own reason, and the next step
+MUST be handled. A `park` that returns `ok: false` with any other reason MUST
+throw `migrate TARGET: ISSUE: MESSAGE`, and the steps before it MUST stay
+written.
+
 ### 2.2 Content
 
 **`JOB-where`.** A job MUST name its `repo` and its `base`.
