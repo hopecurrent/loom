@@ -86,6 +86,53 @@ Put the environment in `sccache.env`; systemd and the container both read it.
 Do not put `SCCACHE_DIR` on a shared volume between workers. The bucket is the
 shared thing; the local directory is per worker.
 
+## Running a job on GitHub
+
+`deploy/agent-github.sh TREE TASK LOG` is an agent command like `agent.sh` and
+`agent-container.sh`: the runner hands it a worktree, a task, and a log, and it
+runs one job. It runs it on a GitHub runner instead of on the box. The loom
+worker still claims the job, holds its lease, and reports the result; this
+script is the adapter, and `ISO-github-agent` in `specs/03-isolation.md` is the
+rule it keeps.
+
+It reads the worktree's current commit as the base, dispatches the workflow
+with the five inputs it takes, finds the run named `loom <job id>`, and waits
+for it to end. It then brings back the artifact `loom-<job id>`: the usage lines
+to the usage file and the agent's log text to the log file. A run that
+succeeded pushed `job/<job id>`, and the script fast-forwards the worktree's
+branch to that commit. A run that ended any other way exits 1 with the
+conclusion and the run's URL. A `SIGTERM` or `SIGINT` cancels the run, brings
+back what it left, and exits 143.
+
+| setting | meaning | when absent |
+|---|---|---|
+| `LOOM_JOB_ID` | the job's id | exit 2 |
+| `LOOM_MODEL` | the model for the run | exit 2 |
+| `LOOM_THINKING` | the thinking level | `off` |
+| `LOOM_GH_BIN` | the GitHub command line program | `gh` |
+| `LOOM_GH_WORKFLOW` | the workflow's filename | `loom-job.yml` |
+| `LOOM_GH_POLL_SECONDS` | the wait between two status requests | `20` |
+| `LOOM_GH_RUN_WAIT_SECONDS` | the wait for the run to appear | `60` |
+| `LOOM_USAGE_FILE` | where the usage lines go | `/dev/null` |
+
+Every `gh` command runs inside the worktree, so `gh` uses the worktree's
+repository without being told which one.
+
+What it needs:
+
+- **The `gh` program, signed in** as whoever may dispatch the workflow and read
+  the run. `gh auth login` once on the box does it; the worker's home is not the
+  desk's, so sign in where the worker runs.
+- **The workflow in `.github/workflows/` on GitHub.** `deploy/github/loom-job.yml`
+  is the file; a person copies it into the target repository after it lands, and
+  that copy is made by hand, outside the gate.
+- **`main` protected**, because the workflow's token can write to any branch
+  that is not (`ISO-nomain`).
+
+Usage lines arrive when the run ends, so loom's limit for one run cannot stop a
+run on GitHub part way. The workflow's 30-minute limit and the provider's limit
+on the key bound the cost.
+
 ## The worker image
 
 The image holds the runtime a run needs: Node 24, git, and pi at the version

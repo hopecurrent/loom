@@ -71,6 +71,10 @@ runaway compile cannot starve the rest of the box.
 **`ISO-network`.** A worker MUST reach only what its task needs: its model
 provider, the cache, and the remote's job-ref namespace.
 
+**`ISO-github-agent`.** The command that runs a job on a GitHub runner MUST
+bring back the job's branch, its usage lines, and its log, and a stop MUST
+cancel the remote run.
+
 **`ISO-log`.** Every worker MUST write a log the fleet can name from the job id,
 and MUST NOT depend on a terminal being attached.
 
