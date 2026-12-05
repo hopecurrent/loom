@@ -1,0 +1,119 @@
+# One job, one GitHub runner.
+#
+# This file is a complete workflow, and it lives here rather than in
+# `.github/workflows/` because the gate refuses a branch that changes that
+# directory: a candidate that can add a workflow can write `main`. A person
+# copies it into `.github/workflows/` after reading `deploy/README.md`. The copy
+# is the deployment's, and it is not this file's.
+#
+# The agent's step holds no token for this repository: the checkout keeps no
+# credential, and the secret the run needs is written to a file by a step whose
+# command line names nothing (`specs/03-isolation.md`, `ISO-github-job`). Only
+# the push step holds the workflow's token, and it names `job/<job>`.
+name: loom-job
+
+run-name: loom ${{ inputs.job }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: the job's id, a name in `job/<job>`
+        required: true
+        type: string
+      base:
+        description: the commit the run starts from
+        required: true
+        type: string
+      task:
+        description: the brief, a path in this repository
+        required: true
+        type: string
+      model:
+        description: the model the run uses
+        required: true
+        type: string
+      thinking:
+        description: the thinking level
+        required: true
+        default: "off"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  job:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # The agent's worktree, at the commit the run is for. No credential is
+      # written into its git settings: the agent has nothing to push with.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.base }}
+          persist-credentials: false
+
+      # The standards a worker follows, and the publication allowlist, read at
+      # the same place the checks read them.
+      - uses: actions/checkout@v4
+        with:
+          repository: hopecurrent/spec
+          path: spec
+
+      # The runtime the worker image pins: Node 24, and pi at the version in
+      # `deploy/worker.Dockerfile`. The package name is the published one; the
+      # name in that file does not exist on npm at this version.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm install -g @earendil-works/pi-coding-agent@1.8.0
+
+      # The agent's own directory, holding the credential and the settings. The
+      # secret reaches the file through an environment variable and a `printf`,
+      # so it never stands on a command line, and the file is 600.
+      - name: agent directory
+        env:
+          LOOM_AGENT_AUTH: ${{ secrets.LOOM_AGENT_AUTH }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/agent"
+          printf '%s' "$LOOM_AGENT_AUTH" >"$RUNNER_TEMP/agent/auth.json"
+          chmod 600 "$RUNNER_TEMP/agent/auth.json"
+          cp deploy/agent-settings.json "$RUNNER_TEMP/agent/settings.json"
+
+      - name: branch
+        run: |
+          set -eu
+          git config user.name flax
+          git config user.email flax@bots.noreply.github.com
+          git checkout -b "job/${{ inputs.job }}" "${{ inputs.base }}"
+
+      # The run. This step holds no token: what it needs is the agent
+      # directory, the rules and the file it reports its usage to.
+      - name: run the agent
+        env:
+          LOOM_MODEL: ${{ inputs.model }}
+          LOOM_THINKING: ${{ inputs.thinking }}
+          LOOM_AGENT_DIR: ${{ runner.temp }}/agent
+          LOOM_AGENT_RULES: spec/tools/AGENT-RULES.md
+          LOOM_USAGE_FILE: ${{ runner.temp }}/usage.jsonl
+        run: deploy/agent-pi.sh . "${{ inputs.task }}" "$RUNNER_TEMP/agent.log"
+
+      # The one push, and only the branch the run made: `main` is not this
+      # step's to write, whatever the token could do.
+      - name: push the branch
+        if: success()
+        run: git push origin "refs/heads/job/${{ inputs.job }}:refs/heads/job/${{ inputs.job }}"
+
+      # What the run spent and what it said, kept whatever the run's result.
+      - name: artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: loom-${{ inputs.job }}
+          path: |
+            ${{ runner.temp }}/usage.jsonl
+            ${{ runner.temp }}/agent.log
+          if-no-files-found: ignore
