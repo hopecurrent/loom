@@ -7,6 +7,7 @@ import { brokerCommand, USAGE } from "./cli.ts";
 import { costCommand } from "./cost.ts";
 import { issueCommand } from "./issue.ts";
 import { landCommand } from "./land.ts";
+import { migrateCommand } from "./migrate.ts";
 
 import { TICK_USAGE, tickCommand } from "./tick.ts";
 import { ThreadDb, lanesCommand } from "./thread.ts";
@@ -78,6 +79,18 @@ if (argv[0] === "withdraw") {
 if (argv[0] === "resume") {
   process.exit(
     await resumeCommand(argv.slice(1), {
+      now: () => Date.now(),
+      out: (line) => console.log(line),
+      err: (line) => console.error(line),
+    }),
+  );
+}
+
+// `migrate` moves another install's threads into this one: it reads the old
+// store, prints the plan, and writes it unless `--dry-run` (`src/migrate.ts`).
+if (argv[0] === "migrate") {
+  process.exit(
+    await migrateCommand(argv.slice(1), {
       now: () => Date.now(),
       out: (line) => console.log(line),
       err: (line) => console.error(line),

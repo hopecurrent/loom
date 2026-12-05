@@ -172,6 +172,31 @@ MUST be handled. A `park` that returns `ok: false` with any other reason MUST
 throw `migrate TARGET: ISSUE: MESSAGE`, and the steps before it MUST stay
 written.
 
+**`JOB-migrate`.** `loom migrate` MUST move the threads of another install into
+this one, through `migrateCommand`. It MUST accept three arguments, `--from=PATH`,
+`--repo=NAME`, and the bare word `--dry-run`, and an empty `PATH` or `NAME` MUST
+count as absent. It MUST hold no rule of its own, and it MUST take these steps in
+this order:
+
+1. Resolve `PATH` against the working folder, and open `var/weaver.db` in it
+   read-only.
+2. Open this install's thread store.
+3. Plan with `planMigration` over the threads of the two stores and `NAME`, and
+   close the read-only store.
+4. Print the plan with `migrationLines`, one line each, with the `dryRun` flag.
+5. With `--dry-run`, close this install's store and stop, having written
+   nothing.
+6. With no step whose action is `copy` or `move`, close this install's store and
+   stop, having written nothing.
+7. Open the old store for writing, apply the plan with `applyMigration`, this
+   folder as the folder it went to, and close both stores.
+
+| what happened | exit status |
+|---|---|
+| the plan was printed, and written unless `--dry-run` says otherwise | 0 |
+| the old store could not be opened, or `applyMigration` threw | 1, with `loom migrate: MESSAGE` on standard error |
+| an argument is unknown or missing, or `PATH` or `NAME` is empty | 2, with the usage line on standard error |
+
 ### 2.2 Content
 
 **`JOB-where`.** A job MUST name its `repo` and its `base`.

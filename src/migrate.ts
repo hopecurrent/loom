@@ -12,7 +12,10 @@
  * of the old thread for a move. Nothing else of the old install is written.
  */
 
+import { join, resolve } from "node:path";
+import { planMigration } from "./core/index.ts";
 import type { MigrationAction, MigrationStep } from "./core/index.ts";
+import { DEFAULT_THREADS_DB } from "./tick.ts";
 import type { ThreadDb } from "./thread.ts";
 
 const WORD: Record<MigrationAction, string> = {
@@ -96,5 +99,100 @@ export function applyMigration(
       if (parked.reason === "parked") continue;
       throw new Error(`migrate ${thread.target}: ${thread.issue}: ${parked.message}`);
     }
+  }
+}
+
+export const MIGRATE_USAGE =
+  "usage: loom migrate --from=PATH [--repo=NAME] [--dry-run]";
+
+export interface MigrateDeps {
+  cwd?: string;
+  now?: () => number;
+  out?: (line: string) => void;
+  err?: (line: string) => void;
+}
+
+/**
+ * `loom migrate`: move the threads of another install into this one
+ * (`JOB-migrate`). It holds no rule of its own: it reads the old install's
+ * store, plans with `planMigration`, prints with `migrationLines`, and writes
+ * with `applyMigration`. A dry run prints the plan and writes nothing.
+ */
+export async function migrateCommand(
+  argv: readonly string[],
+  deps: MigrateDeps = {},
+): Promise<number> {
+  const cwd = deps.cwd ?? process.cwd();
+  const out = deps.out ?? ((line: string) => console.log(line));
+  const err = deps.err ?? ((line: string) => console.error(line));
+
+  let from: string | undefined;
+  let repo: string | undefined;
+  let dryRun = false;
+  for (const arg of argv) {
+    if (arg === "--dry-run") {
+      dryRun = true;
+      continue;
+    }
+    const match = /^--(from|repo)=(.*)$/.exec(arg);
+    if (match?.[1] === undefined || match[2] === undefined || match[2] === "") {
+      err(MIGRATE_USAGE);
+      return 2;
+    }
+    if (match[1] === "from") from = match[2];
+    else repo = match[2];
+  }
+  if (from === undefined) {
+    err(MIGRATE_USAGE);
+    return 2;
+  }
+
+  const fromDir = resolve(cwd, from);
+  const now = (deps.now ?? Date.now)();
+  const { ThreadDb: Open } = await import("./thread.ts");
+
+  let old: ThreadDb;
+  try {
+    old = Open.openReadOnly(join(fromDir, "var", "weaver.db"));
+  } catch (error) {
+    err(`loom migrate: ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
+  }
+  const fresh = Open.open(resolve(cwd, DEFAULT_THREADS_DB));
+  let steps: MigrationStep[];
+  try {
+    steps = planMigration(old.all(), fresh.all(), repo);
+  } finally {
+    old.close();
+  }
+
+  for (const line of migrationLines(steps, dryRun)) out(line);
+
+  if (dryRun) {
+    fresh.close();
+    return 0;
+  }
+  if (!steps.some((step) => step.action === "copy" || step.action === "move")) {
+    fresh.close();
+    return 0;
+  }
+
+  let writable: ThreadDb;
+  try {
+    writable = Open.open(join(fromDir, "var", "weaver.db"));
+  } catch (error) {
+    err(`loom migrate: ${error instanceof Error ? error.message : String(error)}`);
+    fresh.close();
+    return 1;
+  }
+  try {
+    applyMigration(steps, { from: writable, here: fresh, fromDir, hereDir: cwd, now });
+    return 0;
+  } catch (error) {
+    err(`loom migrate: ${error instanceof Error ? error.message : String(error)}`);
+    return 1;
+  } finally {
+    writable.close();
+    fresh.close();
   }
 }

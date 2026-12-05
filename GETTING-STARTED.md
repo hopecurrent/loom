@@ -228,6 +228,29 @@ or when the issue was withdrawn: a withdrawn issue is approved again by a
 commit that adds its `approved:` line, not by this command. A missing or
 unknown flag exits 2.
 
+## Move issues to a new install
+
+A new version of loom goes into a new folder, beside the one that is running.
+`loom migrate` moves the threads of the old install into the new one. Run it in
+the new install, and read the plan it prints before it writes anything:
+
+    ./bin/loom migrate --from=../old --dry-run
+    ./bin/loom migrate --from=../old [--repo=NAME]
+
+The first form prints what the second would do and writes nothing. What the
+command does with a thread depends on its state:
+
+| the thread's state | what the command does |
+|---|---|
+| `landed` | `copy`: the commit is already on `main`, so the new install only needs the row |
+| `waiting`, `ready`, `parked` | `move`: the row is copied and the old thread is parked |
+| `running`, `candidate` | `leave`: work that has started finishes in the install where it started |
+
+The last line counts each of the four outcomes, and `--repo=NAME` plans only
+that target's threads. It exits 0 when it prints the plan, 1 when the old
+install's store cannot be opened or a write fails, and 2 on a missing or unknown
+argument.
+
 ## Choose the merge step
 
 A target repository names how a finished branch becomes a commit on `main` in
