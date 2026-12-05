@@ -93,7 +93,10 @@ A lane opens, starts and closes with a commit that changes its row
 | 0098 | charge a finished run's cost to its issue | session | done | — | main | `plan/issues/0098-charge-a-finished-run-to-its-issue.md` |
 | 0100 | add `loom resume` to restart a stopped issue | session | done | — | withdrawn, 0100b | `plan/issues/0100-add-loom-resume.md` |
 | 0100b | add `loom resume` to restart a stopped issue | session | done | — | main | `plan/issues/0100b-add-loom-resume.md` |
-| 0101 | choose the merge step for each repository | session | waiting | — | — | `plan/issues/0101-choose-the-merge-step-for-each-repository.md` |
+| 0101 | choose the merge step for each repository | session | done | — | main | `plan/issues/0101-choose-the-merge-step-for-each-repository.md` |
+| 0102 | add an agent script that starts the pi agent | session | waiting | — | — | `plan/issues/0102-add-an-agent-script-for-pi.md` |
+| 0103 | add a workflow that runs one job on a GitHub runner | session | waiting | 0102 | — | `plan/issues/0103-add-a-workflow-that-runs-one-job.md` |
+| 0104 | add an agent command that runs the job on GitHub | session | waiting | 0103 | — | `plan/issues/0104-add-an-agent-command-that-runs-the-job-on-github.md` |
 | docs-workflow | The broker and canonizer model, and the proof bar | session | done | — | main | design/exchange.md |
 | gate-hardening | the issue gate refuses the bypasses three review passes found | session | done | — | main | `plan/issues/0008-issue-gate.md` |
 | bar | the checks are the bar, and the tree meets it with no accepted faults | session | done | — | main | `plan/PROTOCOL.md` |
