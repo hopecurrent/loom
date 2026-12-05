@@ -94,9 +94,16 @@ A lane opens, starts and closes with a commit that changes its row
 | 0100 | add `loom resume` to restart a stopped issue | session | done | — | withdrawn, 0100b | `plan/issues/0100-add-loom-resume.md` |
 | 0100b | add `loom resume` to restart a stopped issue | session | done | — | main | `plan/issues/0100b-add-loom-resume.md` |
 | 0101 | choose the merge step for each repository | session | done | — | main | `plan/issues/0101-choose-the-merge-step-for-each-repository.md` |
-| 0102 | add an agent script that starts the pi agent | session | waiting | — | — | `plan/issues/0102-add-an-agent-script-for-pi.md` |
-| 0103 | add a workflow that runs one job on a GitHub runner | session | waiting | 0102 | — | `plan/issues/0103-add-a-workflow-that-runs-one-job.md` |
-| 0104 | add an agent command that runs the job on GitHub | session | waiting | 0103 | — | `plan/issues/0104-add-an-agent-command-that-runs-the-job-on-github.md` |
+| 0102 | add an agent script that starts the pi agent | session | done | — | main | `plan/issues/0102-add-an-agent-script-for-pi.md` |
+| 0103 | add a workflow that runs one job on a GitHub runner | session | done | — | main | `plan/issues/0103-add-a-workflow-that-runs-one-job.md` |
+| 0104 | add an agent command that runs the job on GitHub | session | done | — | main | `plan/issues/0104-add-an-agent-command-that-runs-the-job-on-github.md` |
+| 0105 | add a store method that writes a whole thread | session | waiting | — | — | `plan/issues/0105-write-a-whole-thread-to-the-store.md` |
+| 0106 | add a way to open a thread store read-only | session | waiting | 0105 | — | `plan/issues/0106-open-a-thread-store-read-only.md` |
+| 0107 | add a function that names the migration action for each status | session | waiting | 0106 | — | `plan/issues/0107-name-the-migration-action-for-each-status.md` |
+| 0108 | add a function that plans a migration between two installs | session | waiting | 0107 | — | `plan/issues/0108-plan-a-migration.md` |
+| 0109 | add a function that prints a migration plan | session | waiting | 0108 | — | `plan/issues/0109-print-a-migration-plan.md` |
+| 0110 | add a function that writes a migration plan to two stores | session | waiting | 0109 | — | `plan/issues/0110-write-a-migration-plan-to-the-stores.md` |
+| 0111 | add `loom migrate` to move issues from another install | session | waiting | 0110 | — | `plan/issues/0111-add-loom-migrate.md` |
 | docs-workflow | The broker and canonizer model, and the proof bar | session | done | — | main | design/exchange.md |
 | gate-hardening | the issue gate refuses the bypasses three review passes found | session | done | — | main | `plan/issues/0008-issue-gate.md` |
 | bar | the checks are the bar, and the tree meets it with no accepted faults | session | done | — | main | `plan/PROTOCOL.md` |
