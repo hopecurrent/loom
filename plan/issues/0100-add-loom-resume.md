@@ -5,10 +5,11 @@ budget: 1
 touches: [src/approve.ts, src/main.ts, src/cli.ts, specs/01-jobs.md, test/resume.test.ts, GETTING-STARTED.md]
 brief: plan/issues/0100-add-loom-resume.md
 resolves: []
-approved: 2026-12-05
 size: S
 ---
 # Add `loom resume` to restart a stopped issue
+
+Issue 0100b replaces this issue, and this issue does not run. This issue waited on 0098. The work of 0098 landed by hand on 2026-12-05, and the released copy still shows 0098 as running, so this issue could never start.
 
 Accepted by the owner, 2026-12-05. Written by the principal.
 

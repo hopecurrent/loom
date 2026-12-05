@@ -89,9 +89,10 @@ A lane opens, starts and closes with a commit that changes its row
 | 0095 | the tick picks the forge adapter from `LOOM_FORGE` | session | done | — | withdrawn 2026-12-05 | `plan/issues/0095-tick-picks-the-forge-from-the-environment.md` |
 | 0096 | start an approved issue once its blockers have landed | session | waiting | — | — | `plan/issues/0096-tick-starts-a-waiting-thread.md` |
 | 0097 | set loom's version to 0.1.0 | session | waiting | — | — | `plan/issues/0097-set-the-version-to-0-1-0.md` |
-| 0099 | update the base branch from the remote before each scheduler pass | session | waiting | — | — | `plan/issues/0099-update-the-base-branch-before-each-pass.md` |
-| 0098 | charge a finished run's cost to its issue | session | waiting | 0099 | — | `plan/issues/0098-charge-a-finished-run-to-its-issue.md` |
-| 0100 | add `loom resume` to restart a stopped issue | session | waiting | 0098 | — | `plan/issues/0100-add-loom-resume.md` |
+| 0099 | update the base branch from the remote before each scheduler pass | session | done | — | main | `plan/issues/0099-update-the-base-branch-before-each-pass.md` |
+| 0098 | charge a finished run's cost to its issue | session | done | — | main | `plan/issues/0098-charge-a-finished-run-to-its-issue.md` |
+| 0100 | add `loom resume` to restart a stopped issue | session | done | — | withdrawn, 0100b | `plan/issues/0100-add-loom-resume.md` |
+| 0100b | add `loom resume` to restart a stopped issue | session | waiting | — | — | `plan/issues/0100b-add-loom-resume.md` |
 | docs-workflow | The broker and canonizer model, and the proof bar | session | done | — | main | design/exchange.md |
 | gate-hardening | the issue gate refuses the bypasses three review passes found | session | done | — | main | `plan/issues/0008-issue-gate.md` |
 | bar | the checks are the bar, and the tree meets it with no accepted faults | session | done | — | main | `plan/PROTOCOL.md` |
