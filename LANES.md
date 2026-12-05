@@ -81,6 +81,9 @@ A lane opens, starts and closes with a commit that changes its row
 | 0087 | the tick removes a landed job's branch from the remote | session | waiting | 0067 | — | `plan/issues/0087-the-tick-removes-a-landed-branch-from-the-remote.md` |
 | 0088 | remove the home path from the timer file, and load the environment file | session | waiting | — | — | `plan/issues/0088-remove-home-path-from-timer-file.md` |
 | 0089 | replace key-shaped placeholder strings in two tests | session | waiting | — | — | `plan/issues/0089-replace-key-shaped-test-strings.md` |
+| 0090 | add `loom approve`: hand one approved issue to loom | session | waiting | — | — | `plan/issues/0090-add-loom-approve.md` |
+| 0091 | the tick takes approvals from the thread store, not from a directory scan | session | waiting | 0090 | — | `plan/issues/0091-tick-takes-approvals-from-the-thread-store.md` |
+| 0092 | add `loom withdraw`: take back an approval before it lands | session | waiting | 0090 | — | `plan/issues/0092-add-loom-withdraw.md` |
 | docs-workflow | The broker and canonizer model, and the proof bar | session | done | — | main | design/exchange.md |
 | gate-hardening | the issue gate refuses the bypasses three review passes found | session | done | — | main | `plan/issues/0008-issue-gate.md` |
 | bar | the checks are the bar, and the tree meets it with no accepted faults | session | done | — | main | `plan/PROTOCOL.md` |
