@@ -154,14 +154,12 @@ settings mean; the ones a tick reads are:
     LOOM_AGENT_BIN=/opt/loom/agent.sh
     LOOM_RUN_TIMEOUT_MS=3600000
 
-A tick fetches the clone before it reads `main`, so the clone's fetch setting
-has to name every branch into the clone's own refs, not into a remote-tracking
-ref a worktree will never see:
-
-    git -C /srv/repos/<name>.git config remote.origin.fetch '+refs/heads/*:refs/heads/*'
-
-Without it `base` names a commit the box does not have, and the tick finds no
-thread to open. `deploy/README.md` says the same thing under the bare clone.
+A tick, and `loom approve`, update the clone's `main` from the remote before
+reading it, with one fetch that names `main` alone. Nothing has to be set for
+that: the fetch ignores the clone's fetch configuration and prunes nothing, so
+a `job/` branch a worker is still running stays where it is. When the clone's
+`main` holds a commit the remote does not, the pass stops with exit status 1 and
+names both commits; make the clone agree with the remote before the next pass.
 
 Load the job from the checkout, once per login. The file holds `@LOOM_HOME@`
 where a path belongs, and the `sed` line writes the installed copy with this

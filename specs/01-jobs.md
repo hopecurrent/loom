@@ -46,6 +46,17 @@ request must be unable to create the work twice.
 
 **`JOB-source`.** Every job MUST record its source.
 
+**`JOB-base-current`.** A tick and `loom approve` MUST read the base branch as
+it stands on the target's remote, not as the clone last left it. Before it reads
+anything, each MUST update the clone's base branch from the remote's branch of
+the same name, with one fetch that names that branch alone; it MUST NOT depend
+on the clone's fetch configuration and MUST NOT prune, so a branch that exists
+only in the clone, including a run's `job/` branch, is left as it is. The update
+MUST be fast-forward only: when the clone's base branch holds a commit the
+remote's branch lacks, the tick MUST exit 1, naming both commits, and apply no
+action, and `loom approve` MUST exit 1, writing no row. A clone with no remote
+MUST be read as it stands, without error.
+
 **`JOB-approve`.** An issue MUST become a thread when `loom approve --repo=NAME
 --issue=PATH [--base=main]` names it. The verb MUST read the file at the commit
 `base` names, and never from the working tree, so an uncommitted `approved:`

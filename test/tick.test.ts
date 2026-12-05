@@ -251,6 +251,9 @@ test(
     writeFileSync(join(f.repo, "plan", "issues", "0003-b-brief.md"), UNAPPROVED);
     git(f.repo, ["add", "-A"]);
     git(f.repo, ["commit", "--quiet", "-m", "chore: remove the approval"]);
+    // The removal is pushed, because main is the remote's (0099): a commit the
+    // clone's main holds and the remote lacks is one a pass stops on.
+    git(f.repo, ["push", "--quiet", "origin", "main"]);
     const main = git(f.repo, ["rev-parse", "HEAD"]);
     const { lines, code } = await f.run({ main });
     assert.equal(code, 0);
@@ -302,6 +305,8 @@ test(
     rmSync(join(f.repo, "plan", "issues", "0002-a-brief.md"));
     git(f.repo, ["add", "-A"]);
     git(f.repo, ["commit", "--quiet", "-m", "chore: remove the approval"]);
+    // Pushed, as the case above: the clone's main follows the remote's (0099).
+    git(f.repo, ["push", "--quiet", "origin", "main"]);
     const main = git(f.repo, ["rev-parse", "HEAD"]);
     const before = storeBytes(f.home);
     const rowsBefore = rowCounts(f.home);

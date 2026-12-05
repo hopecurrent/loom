@@ -69,11 +69,14 @@ is skipped rather than overlapping the next. The timer never starts a worker.
 
 ```sh
 git clone --bare <your-remote>/<repo>.git /srv/repos/thread-flow.git
-git -C /srv/repos/thread-flow.git config remote.origin.fetch '+refs/heads/*:refs/heads/*'
 ```
 
-Fetch on a timer so `base` names a commit the box actually has. Workers never
-fetch from the remote themselves: one fetcher, many readers.
+The clone takes git's default fetch setting and needs no other. Each pass, and
+each `loom approve`, updates the clone's `main` from the remote's with one fetch
+that names `main` alone, so `base` names a commit the box has. A clone whose
+`main` has a commit the remote lacks stops the pass with exit status 1, naming
+both commits. Workers never branch from the remote themselves: one fetcher,
+many readers.
 
 ## Cache
 

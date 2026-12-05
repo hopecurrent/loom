@@ -125,11 +125,14 @@ function withRepo(fn: (f: Fixture) => Promise<void>): () => Promise<void> {
       };
 
       // The owner takes the approval back on `main`: a commit made outside the
-      // gate, which is the only thing that does.
+      // gate, which is the only thing that does. It is made in the clone and
+      // pushed, because `main` is the remote's (0099): the clone's own main
+      // follows the remote's, and a commit it held alone would stop the pass.
       const withdraw = (): string => {
         writeFileSync(join(clone, "plan", "issues", `${A}.md`), brief(A, null));
         git(clone, ["add", "-A"]);
         git(clone, ["commit", "--quiet", "-m", "chore: withdraw the approval"]);
+        git(clone, ["push", "--quiet", "origin", "main"]);
         return git(clone, ["rev-parse", "HEAD"]);
       };
 

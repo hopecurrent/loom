@@ -10,7 +10,8 @@
  *
  *  1. take the tick lock for the target; a tick that finds it held exits 0,
  *     because the holder is about to do this pass;
- *  2. fetch the target's remote into its clone;
+ *  2. update the clone's base branch from the remote (`fetchRemote`), and stop
+ *     when it cannot fast-forward;
  *  3. build the view: the approved issues, the threads, the jobs and leases,
  *     the `main` commit, the day's spend from the ledger, and the caps and
  *     allowed models from the environment;
@@ -92,6 +93,19 @@ export class TickError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "TickError";
+  }
+}
+
+/**
+ * A pass that stopped because the clone and the remote disagree about the base
+ * branch (`JOB-base-current`). It is not a refusal a person can settle by
+ * changing an argument: someone has to make the clone agree with the remote.
+ * The commands that run the fetch exit 1 on it.
+ */
+export class BaseDivergedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BaseDivergedError";
   }
 }
 
@@ -241,25 +255,106 @@ function gitEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
  * The fetch.
  * ------------------------------------------------------------------ */
 
-/**
- * Fetch the target's remote into its clone, so the `main` the view reads is the
- * remote's. A clone with no remote has nothing to fetch and is not an error:
- * a target on this desk is the repository itself.
- */
-export function fetchRemote(repo: string): void {
-  const remotes = spawnSync("git", ["remote"], { cwd: repo, encoding: "utf8", env: gitEnv() });
+/** One git command in `repo`, as the fetch reads it. */
+function gitIn(
+  repo: string,
+  args: readonly string[],
+  timeout = 60_000,
+): { status: number; stdout: string; stderr: string } {
+  const ran = spawnSync("git", args, { cwd: repo, encoding: "utf8", env: gitEnv(), timeout });
+  return {
+    status: ran.status ?? -1,
+    stdout: ran.stdout ?? "",
+    stderr: ran.stderr ?? "",
+  };
+}
+
+/** Whether `repo` has a remote the fetch can read. A clone that names none is read as it stands. */
+export function hasRemote(repo: string): boolean {
+  const remotes = gitIn(repo, ["remote"]);
   if (remotes.status !== 0) {
     throw new TickError(`git remote in ${repo}: ${remotes.stderr.trim()}`);
   }
-  if (remotes.stdout.split("\n").every((line) => line.trim() === "")) return;
-  const ran = spawnSync("git", ["fetch", "--quiet", "--prune", "--all"], {
-    cwd: repo,
-    encoding: "utf8",
-    env: gitEnv(),
-    timeout: 300_000,
-  });
-  if (ran.status !== 0) {
-    throw new TickError(`git fetch in ${repo}: ${(ran.stderr ?? "").trim() || `exit ${ran.status}`}`);
+  return remotes.stdout.split("\n").some((line) => line.trim() !== "");
+}
+
+/**
+ * Update the clone's base branch from the remote's, so the `base` a pass or an
+ * approval reads is the one the remote holds (`JOB-base-current`).
+ *
+ * One fetch, naming the base branch and nothing else, into a ref of the
+ * clone's own for that fetch, and the clone's branch of the same name moved to
+ * it. Nothing is pruned and no refspec from the clone's configuration is used,
+ * so a `job/` branch a worker is still running is left alone and the clone's
+ * `remote.origin.fetch` setting makes no difference. The branch is moved rather
+ * than fetched into, because a run's worktree has `base` checked out and git
+ * refuses a fetch into a branch a worktree holds.
+ *
+ * The update is fast-forward only. A clone whose base branch holds a commit the
+ * remote's branch lacks refuses with `BaseDivergedError`, naming both commits:
+ * the clone is ahead of the remote, and a pass that read on would decide from a
+ * `main` nobody else has.
+ *
+ * A clone with no remote has nothing to fetch and is not an error: a target on
+ * this desk is the repository itself.
+ */
+export function fetchRemote(repo: string, base: string): void {
+  if (!hasRemote(repo)) return;
+
+  // The clone's `base` is a branch a run's worktree may have checked out —
+  // `git worktree add -B job/<id> path base` checks it out in that worktree —
+  // and git refuses a fetch into a branch a worktree has. So the remote's
+  // branch is fetched into a ref of its own, and the clone's branch is moved to
+  // it without checking out anything: fast-forward only, and the worktrees of
+  // the jobs a pass has running are left as they are.
+  const fetched = gitIn(
+    repo,
+    [
+      "fetch",
+      "--quiet",
+      "--no-tags",
+      "--no-prune",
+      "--no-write-fetch-head",
+      "origin",
+      `+refs/heads/${base}:refs/loom/fetch/${base}`,
+    ],
+    300_000,
+  );
+  if (fetched.status !== 0) {
+    throw new TickError(
+      `git fetch ${base} in ${repo}: ${fetched.stderr.trim() || `exit ${fetched.status}`}`,
+    );
+  }
+
+  const remote = commitOf(repo, `refs/loom/fetch/${base}`);
+  if (remote === undefined) return;
+  const local = commitOf(repo, base);
+  if (local === undefined) {
+    // No branch in the clone yet: it takes the remote's, at no worktree.
+    const created = gitIn(repo, ["branch", "--no-track", base, remote]);
+    if (created.status !== 0) {
+      throw new TickError(`git branch ${base} in ${repo}: ${created.stderr.trim()}`);
+    }
+    return;
+  }
+  // A clone's branch is either the ref the fetch wrote or a commit the remote
+  // does not hold, so the two ranges tell the two apart.
+  const behind = gitIn(repo, ["rev-list", "--count", `${local}..${remote}`]);
+  const ahead = gitIn(repo, ["rev-list", "--count", `${remote}..${local}`]);
+  if (behind.status !== 0 || ahead.status !== 0) {
+    throw new TickError(`git rev-list in ${repo}: ${(behind.stderr || ahead.stderr).trim()}`);
+  }
+  if (Number(ahead.stdout.trim()) > 0) {
+    throw new BaseDivergedError(
+      `${repo}: ${base} holds ${local}, which the remote does not have (the remote's ${base} is ${remote}); fetch cannot fast-forward, so the pass stopped`,
+    );
+  }
+  if (local === remote) return;
+  const moved = gitIn(repo, ["update-ref", `refs/heads/${base}`, remote, local]);
+  if (moved.status !== 0) {
+    throw new TickError(
+      `git update-ref refs/heads/${base} in ${repo}: ${moved.stderr.trim() || `exit ${moved.status}`}`,
+    );
   }
 }
 
@@ -530,7 +625,14 @@ export interface TickDeps {
   lockPath?: string;
   /** Where the lander's record lives. Default: `var/land.db` under `cwd`. */
   landPath?: string;
-  /** The commit `base` holds. Default: read from the clone. */
+  /**
+   * The commit `base` holds. Default: read from the clone, after the fetch.
+   *
+   * It is the commit a pass decides on, so it names a commit rather than a
+   * stand-in for one: a caller hands in the commit it just made on the clone's
+   * `base`, and the pass reads that. The fetch still runs first (`JOB-base-current`),
+   * so a test of the fetch itself leaves this out and reads the clone's branch.
+   */
   main?: string;
   /**
    * Where a run's worktree lives, relative to `cwd` or absolute. Default:
@@ -596,7 +698,7 @@ export async function tick(argv: readonly string[], deps: TickDeps = {}): Promis
     const token = lock.take(target, holder, DEFAULT_TICK_TTL_MS, now);
     if (token === null) return { ran: false, actions: [] };
     try {
-      fetchRemote(repo);
+      fetchRemote(repo, base);
       const landPath = deps.landPath ?? resolve(cwd, DEFAULT_LAND_DB);
       const lands = openLands(landPath);
       try {
@@ -1181,7 +1283,11 @@ function parseFlags(argv: readonly string[]): Map<string, string> {
   return flags;
 }
 
-/** `loom weaver tick`: exit 0 for a pass, a held lock, or nothing to do, and 2 on a refusal. */
+/**
+ * `loom weaver tick`: exit 0 for a pass, a held lock, or nothing to do; 1 when
+ * the clone's base branch cannot fast-forward to the remote's (`JOB-base-current`);
+ * and 2 on a refusal.
+ */
 export async function tickCommand(argv: readonly string[], deps: TickDeps = {}): Promise<number> {
   const err = deps.err ?? ((line: string) => console.error(line));
   try {
@@ -1189,6 +1295,6 @@ export async function tickCommand(argv: readonly string[], deps: TickDeps = {}):
     return 0;
   } catch (error) {
     err(`loom weaver tick: ${error instanceof Error ? error.message : String(error)}`);
-    return 2;
+    return error instanceof BaseDivergedError ? 1 : 2;
   }
 }
