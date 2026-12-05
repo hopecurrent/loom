@@ -568,6 +568,9 @@ function candidateActions(view: View, thread: Thread): Action[] {
     const job = view.jobs.find((found) => found.id === last);
     // The attempt is still out, or it did not go green: no candidate was due.
     if (job === undefined || job.state !== "succeeded") return [];
+    // A job that names a candidate finished after this pass read it. The next
+    // pass records the candidate on the thread through `settleCandidates`.
+    if (job.candidate !== null) return [];
     return [
       {
         kind: "park",

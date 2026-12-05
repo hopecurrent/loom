@@ -261,6 +261,12 @@ live job for each thread. A thread with a blocker that has not landed MUST give
 no action. No command moves a thread to `ready` for this; the tick makes that
 move itself when it queues the attempt.
 
+**`JOB-finished-run-settles`.** A thread can be `running` and name no candidate
+while the job of its last attempt is `succeeded`. When that job names a
+candidate, the tick MUST give no action for the thread, and the next pass
+records the candidate on the thread. The tick MUST park the thread only when
+that job names no candidate.
+
 ### 2.3 States
 
 **`JOB-states`.** A job's state MUST be exactly one of:
