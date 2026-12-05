@@ -459,8 +459,8 @@ function lands(view: View): Action[] {
  * worktree it left. A thread that reached its budget is parked, whichever
  * state it is in: a live attempt
  * is not cancelled here, because its result is what says what it cost. A
- * `waiting` thread has not been made ready yet: `makeReady` is what starts the
- * first attempt, not `decide`.
+ * `waiting` thread is started once its blockers have landed, exactly as a
+ * `ready` one is (`JOB-waiting-starts`).
  */
 function threadActions(view: View, issue: ApprovedView): Action[] {
   const thread = threadFor(view, issue.target, issue.id);
@@ -491,14 +491,18 @@ function threadActions(view: View, issue: ApprovedView): Action[] {
       },
     ];
   }
-  if (thread.state === "waiting") return [];
+  // A `waiting` thread starts once its blockers have landed
+  // (`JOB-waiting-starts`): the move to `ready` is the tick's, in
+  // `enqueueAttempt`, and the limits below hold it as they hold a `ready` one.
   if (!blockersLanded(view, issue.target, issue.blockedBy)) return [];
 
-  // A thread that is not `ready` and has no live attempt — a run already out,
-  // a candidate the gate has not tried, or one it refused — is read below; no
-  // start may pass it here.
+  // A thread that is not `ready` or `waiting` and has no live attempt — a run
+  // already out, a candidate the gate has not tried, or one it refused — is
+  // read below; no start may pass it here.
   const live = liveJob(thread, view);
-  if (thread.state !== "ready" && live === undefined) return candidateActions(view, thread);
+  if (thread.state !== "ready" && thread.state !== "waiting" && live === undefined) {
+    return candidateActions(view, thread);
+  }
 
   if (thread.inputCommit !== issue.commit) {
     // The issue file moved. The live attempt runs from the old commit, so its
@@ -537,7 +541,9 @@ function threadActions(view: View, issue: ApprovedView): Action[] {
     enqueue(
       thread,
       thread.attempts.length + 1,
-      `${thread.issue} is ready on ${thread.target} and no attempt is live`,
+      thread.state === "waiting"
+        ? `${thread.issue} is waiting on ${thread.target}, its blockers have landed, and no attempt is live`
+        : `${thread.issue} is ready on ${thread.target} and no attempt is live`,
     ),
   ];
 }

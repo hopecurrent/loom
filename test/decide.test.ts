@@ -9,6 +9,7 @@ import {
   fail,
   isTerminal,
   land,
+  makeReady,
   open,
   park,
   start,
@@ -173,7 +174,12 @@ export function apply(model: Model, action: Action, now: number): Model {
       // A job id and a live attempt are both facts the store refuses.
       if (model.jobs.has(action.job)) return model;
       if (liveJob(thread, model) !== undefined) return model;
-      const started = start(thread, now, action.job, action.model);
+      // A `waiting` thread is started once its blockers have landed, and the
+      // tick makes the move to `ready` before it queues the attempt
+      // (`enqueueAttempt`, `JOB-waiting-starts`); the model makes it too.
+      const ready = thread.state === "waiting" ? makeReady(thread, now) : { ok: true as const, thread };
+      if (!ready.ok) return model;
+      const started = start(ready.thread, now, action.job, action.model);
       if (!started.ok) return model;
       // The attempt runs from the commit the issue is approved at, so the
       // thread's input commit follows the issue when it moves. The store's

@@ -387,7 +387,7 @@ export async function buildView(input: ViewInput): Promise<View> {
   // is its thread's input commit.
   const approved =
     input.approved ??
-    new ThreadApproved({ target, threads, base }).approvedFor(input.repo).map(
+    new ThreadApproved({ target, threads, base }).approvedAt(input.repo, main).map(
       (issue: ThreadApprovedIssue): ApprovedView => ({
         id: issue.id,
         target,

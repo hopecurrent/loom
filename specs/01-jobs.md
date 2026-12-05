@@ -116,6 +116,14 @@ thread MUST give no action. The owner hands an issue to the tick by opening its
 thread (`loom approve`), so a file that was worked before the tick existed is
 not run a second time.
 
+**`JOB-waiting-starts`.** A thread in `waiting` MUST start once every issue its
+`blocked-by` names has a thread in `landed`. The tick MUST queue the thread's
+first attempt then, as it does for a `ready` thread, and MUST apply the same
+limits: the day's cap, the allowed models, the thread's budgets, and at most one
+live job for each thread. A thread with a blocker that has not landed MUST give
+no action. No command moves a thread to `ready` for this; the tick makes that
+move itself when it queues the attempt.
+
 ### 2.3 States
 
 **`JOB-states`.** A job's state MUST be exactly one of:

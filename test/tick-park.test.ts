@@ -11,7 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { applyAction, DEFAULT_THREADS_DB, openApprovedThread, tickCommand } from "../src/tick.ts";
+import { applyAction, DEFAULT_THREADS_DB, tickCommand } from "../src/tick.ts";
 import { ThreadDb as ThreadStore } from "../src/thread.ts";
 import type { Action, Thread } from "../src/core/index.ts";
 import type { tick } from "../src/tick.ts";
@@ -55,12 +55,12 @@ function git(cwd: string, args: readonly string[]): string {
   return ran.stdout.trim();
 }
 
-/** One brief, approved. */
-function brief(id: string): string {
+/** One brief, approved, waiting on the ids it names. */
+function brief(id: string, blockedBy: readonly string[] = []): string {
   return [
     "---",
     `id: ${id}`,
-    "blocked-by: []",
+    `blocked-by: [${blockedBy.join(", ")}]`,
     "approved: 2026-12-03",
     "---",
     `# ${id}`,
@@ -101,7 +101,9 @@ function withRepo(fn: (f: Fixture) => Promise<void>): () => Promise<void> {
       const seed = join(dir, "seed");
       git(dir, ["clone", "--quiet", origin, seed]);
       mkdirSync(join(seed, "plan", "issues"), { recursive: true });
-      writeFileSync(join(seed, "plan", "issues", `${A}.md`), brief(A));
+      // `A` waits on an issue no thread names, so its thread has a blocker
+      // that has not landed and no window queues an attempt (`JOB-waiting-starts`).
+      writeFileSync(join(seed, "plan", "issues", `${A}.md`), brief(A, ["0001-not-handed-in"]));
       writeFileSync(join(seed, "README.md"), "app\n");
       git(seed, ["add", "-A"]);
       git(seed, ["commit", "--quiet", "-m", "chore: seed"]);
@@ -299,18 +301,22 @@ test(
 test(
   "a tick with no action changes no store's bytes",
   withRepo(async (f) => {
-    // The thread is opened, as `loom approve` opens it, and left `waiting`: a
-    // pass then has nothing to do, because `makeReady` is a person's move, and
-    // the store a pass reads is settled before the pass it is read against.
+    // The thread is opened, as `loom approve` opens it, and left `waiting` on
+    // a blocker that has no thread, so a pass has nothing to do: the store a
+    // pass reads is settled before the pass it is read against
+    // (`JOB-waiting-starts`).
     const threads = ThreadStore.open(join(f.home, DEFAULT_THREADS_DB));
     try {
-      openApprovedThread(threads, {
+      const opened = threads.create({
         target: "app",
         issue: A,
         inputCommit: f.main,
         model: ALLOWED,
+        budgetMicroUsd: 5_000_000,
+        budgetAttempts: 2,
         createdAt: NOW,
       });
+      assert.equal(opened.ok, true, opened.ok ? "" : opened.message);
     } finally {
       threads.close();
     }

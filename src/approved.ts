@@ -333,11 +333,28 @@ export class ThreadApproved implements Approved {
     return this.readFor(repo).issues;
   }
 
+  /**
+   * The same answer, for a caller that has already read the target's `main`.
+   * The tick fetches and reads `main` before it builds the view, and an issue
+   * handed in at that commit has no `rev-parse <base>` until the clone's own
+   * `main` moves; so the commit the word lives at is the caller's.
+   */
+  approvedAt(repo: string, head: string | undefined): ThreadApprovedIssue[] {
+    return this.readFrom(repo, head).issues;
+  }
+
   /** The same answer, with the threads whose issue is not approved at its commit. */
   readFor(repo: string): { issues: ThreadApprovedIssue[]; problems: ApprovedProblem[] } {
+    return this.readFrom(repo, commitOf(repo, this.base));
+  }
+
+  /** `readFor`, with the commit the owner's word lives at named by the caller. */
+  private readFrom(
+    repo: string,
+    head: string | undefined,
+  ): { issues: ThreadApprovedIssue[]; problems: ApprovedProblem[] } {
     const issues: ThreadApprovedIssue[] = [];
     const problems: ApprovedProblem[] = [];
-    const head = commitOf(repo, this.base);
     for (const thread of this.threads) {
       if (thread.target !== this.target) continue;
       if (thread.state === "landed" || thread.state === "parked") continue;

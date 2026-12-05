@@ -240,7 +240,7 @@ test(
 );
 
 test(
-  "a tick that stops before the thread is made ready leaves a state the next tick completes",
+  "a tick that stops before the thread's attempt is queued leaves a state the next tick completes",
   withRepo(async (f) => {
     const first = openThread(f.home, f.main);
     assert.equal(first.state, "waiting");
@@ -255,13 +255,12 @@ test(
       jobs.close();
     }
 
-    const waiting = await f.run({ main: f.main });
-    assert.deepEqual(kinds(waiting.lines), [], "a waiting thread is not started by a pass");
-
-    makeReady(f.home, A);
+    // A `waiting` thread with no blocker left is started by the pass itself
+    // (`JOB-waiting-starts`), so the pair a stop left behind is completed.
     const second = await f.run({ main: f.main });
     assert.equal(second.code, 0);
     assert.deepEqual(kinds(second.lines), ["enqueue"], "the next tick completes the pair");
+    assert.equal(threadOf(f.home, A)?.state, "running");
     const after = Store.open(join(f.home, "var", "loom.db"));
     try {
       assert.equal((await after.jobs()).length, 1);

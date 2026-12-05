@@ -195,10 +195,10 @@ its owner hands it in with `loom approve`:
 
     ./bin/loom approve --repo=NAME --issue=plan/issues/<id>-<slug>.md
 
-That opens the thread in state `waiting`, and a person's move to `ready` is
-what lets a pass queue its first attempt. A file on `main` with an `approved:`
-line and no thread is never worked, which is what keeps work that landed before
-the tick existed from being run a second time.
+That opens the thread in state `waiting`, and a pass queues its first attempt
+once every issue it names in `blocked-by` has landed. A file on `main` with an
+`approved:` line and no thread is never worked, which is what keeps work that
+landed before the tick existed from being run a second time.
 
 ## Hand loom one issue
 
