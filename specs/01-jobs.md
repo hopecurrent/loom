@@ -119,6 +119,20 @@ return `already-here`, which a later rule may use. The choice MUST be written as
 a switch with no default branch, so that a status with no row is refused by the
 type checker.
 
+**`JOB-migrate-plan`.** The core MUST name what a migration does with the
+threads of two installs, as `planMigration`, a pure function that reads no
+clock, opens no store, writes nothing, and changes neither array and no thread.
+`from` holds the threads of the old install and `here` the threads of the new
+one. With a `repo`, the function MUST first drop every thread of `from` whose
+`target` differs from it, so the owner moves one repository at a time. It MUST
+return one step for each thread that remains, in the order of `from`, and the
+first row of this table that matches MUST decide the step's action.
+
+| the thread from `from` | action |
+|---|---|
+| `here` holds a thread with the same `target` and the same `issue` | `already-here` |
+| any other thread | `actionForState(thread.state)` |
+
 ### 2.2 Content
 
 **`JOB-where`.** A job MUST name its `repo` and its `base`.
