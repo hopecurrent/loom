@@ -11,6 +11,6 @@ test("the reported version matches the package", () => {
   assert.equal(VERSION, pkg.version);
 });
 
-test("the version is 0.1.0", () => {
-  assert.equal(VERSION, "0.1.0");
+test("the version is 0.1.1", () => {
+  assert.equal(VERSION, "0.1.1");
 });
