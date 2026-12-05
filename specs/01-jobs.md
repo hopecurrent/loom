@@ -100,6 +100,15 @@ is the one the caller hands in, so the row and its event commit together or not
 at all. It MUST refuse, writing no row and appending no event, when the store
 already holds a thread for that target and issue.
 
+**`JOB-thread-read-only`.** The store MUST be able to open a thread store that
+already exists, for reading only, through `openReadOnly`, so a command that only
+reads another install's threads changes it in no way. It MUST refuse, creating
+no folder and no file, when no store exists at the path, naming that path. It
+MUST open the file read-only and run none of the statements that create the
+tables. It MUST check that the `threads` table holds every column a read
+returns, and MUST refuse, naming the first column the table lacks, when it does
+not.
+
 ### 2.2 Content
 
 **`JOB-where`.** A job MUST name its `repo` and its `base`.

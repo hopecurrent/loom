@@ -11,7 +11,7 @@
  * The clock is an argument: the caller passes `now`, as the core does.
  */
 
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -106,6 +106,25 @@ export type ThreadWrite =
 
 type Row = Record<string, unknown>;
 
+/** The columns of `threads` this code reads, in the order it checks them. */
+const THREAD_COLUMNS = [
+  "target",
+  "issue",
+  "input_commit",
+  "model",
+  "budget_micro_usd",
+  "budget_attempts",
+  "state",
+  "attempts",
+  "spent_micro_usd",
+  "candidate_branch",
+  "candidate_head",
+  "landed_commit",
+  "reason",
+  "created_at",
+  "updated_at",
+] as const;
+
 function num(value: unknown): number {
   return typeof value === "number" ? value : Number(value);
 }
@@ -178,6 +197,29 @@ export class ThreadDb {
     mkdirSync(dirname(path), { recursive: true });
     const db = new DatabaseSync(path);
     db.exec(SCHEMA);
+    return new ThreadDb(db);
+  }
+
+  /**
+   * Open a store that already exists, for reading only. Nothing is created: no
+   * folder, no file, and no table. A store whose `threads` table lacks a column
+   * this code reads is refused, because the reads below it would fail obscurely.
+   */
+  static openReadOnly(path: string): ThreadDb {
+    if (!existsSync(path)) throw new Error("no thread store at " + path);
+    const db = new DatabaseSync(path, { readOnly: true });
+    const columns = new Set(
+      db
+        .prepare("PRAGMA table_info(threads)")
+        .all()
+        .map((row) => String((row as Row).name)),
+    );
+    for (const name of THREAD_COLUMNS) {
+      if (!columns.has(name)) {
+        db.close();
+        throw new Error("the thread store at " + path + " has no column " + name);
+      }
+    }
     return new ThreadDb(db);
   }
 
