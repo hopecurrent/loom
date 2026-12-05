@@ -74,6 +74,11 @@ provider, the cache, and the remote's job-ref namespace.
 **`ISO-log`.** Every worker MUST write a log the fleet can name from the job id,
 and MUST NOT depend on a terminal being attached.
 
+**`ISO-github-job`.** On a GitHub runner the agent's step MUST hold no token
+for the repository, and the workflow MUST push only `job/<job>`. A repository
+whose workflow does this MUST have `main` protected before the workflow is
+installed, so that the one token it does hold cannot write `main` (`ISO-nomain`).
+
 ## 3. Informative
 
 The one honest cost here is disk: ten worktrees of a large Rust repository plus
