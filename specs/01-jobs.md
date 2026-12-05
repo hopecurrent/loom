@@ -166,6 +166,14 @@ increasing sequence number, the time, the kind, the job id, and a detail.
 **`JOB-history`.** An event MUST NOT be updated or deleted. The event log is
 the record of what the fleet did, and a correction is a new event.
 
+**`JOB-issue-spend`.** An issue's recorded spending MUST be the sum of the
+ledger rows of its runs. The tick MUST add an attempt's cost to its thread when
+it records the attempt as finished, whether the run succeeded, failed, ended by
+a cancel, or lost its lease to the reaper, and MUST charge each run once: a later pass
+over an attempt already charged MUST record no further spending. Loom MUST NOT
+estimate the figure, and MUST NOT price it itself; it sums what the ledger
+holds for the attempt's job id.
+
 ## 3. Informative
 
 The spec deliberately does not say what "succeeded" means. Loom records the

@@ -371,6 +371,22 @@ export class Ledger {
   }
 
   /**
+   * What every run of one job cost, in micro-USD: the sum of the rows whose
+   * run id is the job's own or the job's with a fence (`<job id>#<fence>`, the
+   * id the runner writes). A job no row names costs zero, so a caller reads a
+   * job that never ran without asking first whether it did.
+   */
+  jobTotal(jobId: string): number {
+    const row = this.db
+      .prepare(
+        `SELECT coalesce(sum(usd_est_micro), 0) AS micros
+           FROM runs WHERE run_id = ? OR substr(run_id, 1, ?) = ?`,
+      )
+      .get(jobId, jobId.length + 1, `${jobId}#`);
+    return num(row?.micros);
+  }
+
+  /**
    * What the ledger holds for one UTC day (`YYYY-MM-DD`), in micro-USD. The day
    * is `started_at`'s first ten characters, which are UTC by construction, so a
    * run belongs to the day it started on and to no other.

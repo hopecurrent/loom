@@ -38,7 +38,7 @@ import { DatabaseSync } from "node:sqlite";
 import { ThreadApproved } from "./approved.ts";
 import type { ThreadApprovedIssue } from "./approved.ts";
 import type { Action, ApprovedView, LandView, Thread, View } from "./core/index.ts";
-import { decide } from "./core/index.ts";
+import { decide, isTerminal } from "./core/index.ts";
 import { FIX_TASKS_DIR, MAX_FIX_ATTEMPTS, fixTaskText, taskPathFor } from "./fix.ts";
 import type { Failure } from "./fix.ts";
 import { LocalForge } from "./forge.ts";
@@ -437,6 +437,66 @@ async function settleCandidates(stores: Stores, now: number): Promise<void> {
     const candidate = job?.candidate ?? null;
     if (job === undefined || job.state !== "succeeded" || candidate === null) continue;
     stores.threads.succeed(thread.target, thread.issue, now, candidate);
+    chargeAttempt(stores, thread.target, thread.issue, job.id, now);
+  }
+}
+
+/* ------------------------------------------------------------------ *
+ * What a finished run cost.
+ * ------------------------------------------------------------------ */
+
+/**
+ * Add a finished attempt's cost to its thread (`JOB-issue-spend`).
+ *
+ * The ledger holds the money: the runner writes one row for the run, under
+ * `<job id>#<fence>`, and `jobTotal` is the sum of the job's rows. The thread's
+ * `spent` is that sum, so this adds what the rows hold less what the thread's
+ * attempts have already been charged. A pass that finds a finished run it has
+ * already charged adds nothing, and the thread is written no second time.
+ *
+ * The thread may have ended in any state: a green run's settle makes it a
+ * `candidate`, and a red one leaves it `running` with nothing to settle. A
+ * thread that landed or was parked keeps the spend it recorded, and its next
+ * pass charges nothing, because its attempts are no longer live.
+ */
+function chargeAttempt(
+  stores: Stores,
+  target: string,
+  issue: string,
+  job: string,
+  now: number,
+): void {
+  const thread = stores.threads.get(target, issue);
+  if (thread === undefined) return;
+  if (!thread.attempts.includes(job)) return;
+  const charged = thread.attempts.reduce((sum, attempt) => sum + stores.ledger.jobTotal(attempt), 0);
+  const owed = charged - thread.spentMicroUsd;
+  if (owed <= 0) return;
+  stores.threads.charge(target, issue, now, owed);
+}
+
+/**
+ * Every attempt whose run has finished and whose cost the thread has not yet
+ * taken: the runs the ledger holds a row for, whatever state their thread is
+ * in. It is what a pass does before the view is built, so `decide` reads the
+ * spend of the run that just ended (`JOB-issue-spend`).
+ *
+ * The runs are the charge, not the action `decide` returns: an attempt's money
+ * is what the ledger holds for it, and a pass that recorded the attempt as
+ * finished has left it there. A red run leaves its job `failed`, and `decide`
+ * is what gives its thread the next attempt; a green one is settled by
+ * `settleCandidates`, which charges it there; a cancel or a reap stops an
+ * attempt that may still write a row, and this reads that row on the pass
+ * after. Each of them charges once, because `chargeAttempt` adds only what the
+ * thread's attempts owe.
+ */
+async function chargeFinished(stores: Stores, now: number): Promise<void> {
+  const jobs = new Map((await stores.jobs.jobs()).map((job) => [job.id, job]));
+  for (const thread of stores.threads.all()) {
+    const last = thread.attempts.at(-1);
+    const job = last === undefined ? undefined : jobs.get(last);
+    if (job === undefined || !isTerminal(job.state)) continue;
+    chargeAttempt(stores, thread.target, thread.issue, job.id, now);
   }
 }
 
@@ -542,6 +602,7 @@ export async function tick(argv: readonly string[], deps: TickDeps = {}): Promis
       try {
         const worktreesDir = deps.worktreesDir ?? resolve(cwd, DEFAULT_WORKTREES_DIR);
         await settleCandidates(stores, now);
+        await chargeFinished(stores, now);
         const view = await buildView({
           repo,
           target,
@@ -569,6 +630,7 @@ export async function tick(argv: readonly string[], deps: TickDeps = {}): Promis
             cwd,
             threads: stores.threads,
             jobs: stores.jobs,
+            ledger: stores.ledger,
             forge,
             worktreesDir,
             // Read again here, not from the view: an earlier action in this pass
@@ -642,6 +704,11 @@ export interface ApplyContext {
    * removal takes away, and the view the pass decided from was read before it.
    */
   worktrees?: () => readonly { job: string; path: string }[];
+  /**
+   * The cost ledger, read when an attempt ends. A context that names none
+   * records no spend, so the thread keeps the total it had.
+   */
+  ledger?: Pick<Ledger, "jobTotal">;
   /** Where a failed `notify`, or a refused `remove-worktree`, is written. */
   err?: (line: string) => void;
   /** Where a line about an answer that is neither a landing nor a refusal goes. */
@@ -916,7 +983,32 @@ function endAttempt(
   const thread = context.threads.get(target, issue);
   if (thread === undefined || thread.state !== "running") return;
   if (thread.attempts.at(-1) !== job) return;
-  context.threads.fail(target, issue, context.now, reason);
+  endWithSpend(context, target, issue, reason);
+}
+
+/**
+ * The thread's `fail`, carrying what the attempt cost.
+ *
+ * The cost is the ledger's sum for the thread's attempts less what the thread
+ * has already recorded (`JOB-issue-spend`). An attempt the ledger has no row
+ * for — a claim that never started a run — adds nothing, and a context with no
+ * ledger records the total it has.
+ */
+function endWithSpend(
+  context: ApplyContext,
+  target: string,
+  issue: string,
+  reason: string,
+): void {
+  const thread = context.threads.get(target, issue);
+  if (thread === undefined) return;
+  const ledger = context.ledger;
+  const charged =
+    ledger === undefined
+      ? thread.spentMicroUsd
+      : thread.attempts.reduce((sum, attempt) => sum + ledger.jobTotal(attempt), 0);
+  const owed = ledger === undefined ? 0 : charged - thread.spentMicroUsd;
+  context.threads.fail(target, issue, context.now, reason, owed > 0 ? owed : 0);
 }
 
 /**
