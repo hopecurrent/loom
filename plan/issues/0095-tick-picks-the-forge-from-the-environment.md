@@ -5,10 +5,11 @@ budget: 1
 touches: [src/tick.ts, specs/04-gate.md, test/tick-forge.test.ts, GETTING-STARTED.md]
 brief: plan/issues/0095-tick-picks-the-forge-from-the-environment.md
 resolves: []
-approved: 2026-12-04
 size: S
 ---
 # Let the tick pick the forge adapter from `LOOM_FORGE`
+
+The owner withdrew this issue on 2026-12-05. Loom records the repository for each approved issue, so one setting for the whole install is the wrong place to choose the merge step. A new issue replaces this one, and this issue does not run.
 
 Accepted by the owner, 2026-12-04. Written by the principal.
 

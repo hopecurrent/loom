@@ -86,7 +86,7 @@ A lane opens, starts and closes with a commit that changes its row
 | 0092 | add `loom withdraw`: take back an approval before it lands | session | waiting | 0090 | — | `plan/issues/0092-add-loom-withdraw.md` |
 | 0093 | the GitHub forge adapter opens a pull request and removes the branch | session | waiting | — | — | `plan/issues/0093-github-forge-opens-a-pull-request.md` |
 | 0094 | the GitHub forge adapter takes a pull request to a verdict | session | waiting | 0093 | — | `plan/issues/0094-github-forge-reads-the-verdict.md` |
-| 0095 | the tick picks the forge adapter from `LOOM_FORGE` | session | waiting | 0094 | — | `plan/issues/0095-tick-picks-the-forge-from-the-environment.md` |
+| 0095 | the tick picks the forge adapter from `LOOM_FORGE` | session | done | — | withdrawn 2026-12-05 | `plan/issues/0095-tick-picks-the-forge-from-the-environment.md` |
 | 0096 | start an approved issue once its blockers have landed | session | waiting | — | — | `plan/issues/0096-tick-starts-a-waiting-thread.md` |
 | 0097 | set loom's version to 0.1.0 | session | waiting | — | — | `plan/issues/0097-set-the-version-to-0-1-0.md` |
 | docs-workflow | The broker and canonizer model, and the proof bar | session | done | — | main | design/exchange.md |
